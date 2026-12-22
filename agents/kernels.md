@@ -510,7 +510,13 @@ Forms (file: function; why; how a change shows):
   `beam_beam.jl`: with ζ = (s + ct)/2, K = (π² + tilde_m²)/(2P) + 2φ, exact in the solenoid. Checked
   against RK4 of the Lorentz force, Thomas-BMT and radiation reaction in the lab frame
   (`beamlines_beam_beam_test.jl`: v 2e-10, spin 1e-8, kicks ~1e-2), the field against quadrature.
-  - The strong beam in the solenoid: uncoupled in its Larmor frame (turning by -h*s, h = half its
+  - The strong beam: <x²>, <xy>, <y²> each quadratic in s, from the Twiss parameters (`size_xy` is
+    `nothing`) or `covariance_strong` (4x4, (x, dx/ds, y, dy/ds) with s of the weak beam). With <xy>,
+    `coupled_beam_derivatives` goes to the principal axes, U_xy from the invariance of U under rotations;
+    these do not exist for a round beam, so near one it expands in the traceless part of the
+    covariance, a polynomial with regular derivatives (rotating the uncoupled expansion instead
+    would not be differentiable there). ~10% slower than uncoupled.
+  - The strong beam in the solenoid: the field does not couple its planes in its Larmor frame (turning by -h*s, h = half its
     k; canonical Twiss parameters at s = 0), sizes c_0 C² + c_1 C S + c_2 S². Against covariances
     transported by the linear motion (E_strong 0.3 GeV, Ksol 2): 3e-12, effect 3e-4.
   - Radiation in the solenoid alone (`solenoid_damping`): the neighbouring solenoids damp along the

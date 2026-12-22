@@ -196,6 +196,113 @@ end
   return J
 end
 
+"""
+    coupled_beam_derivatives(x, y, sigma_xx, sigma_xy, sigma_yy, dsigma_xx, dsigma_xy, dsigma_yy)
+      -> (U_x, U_y, U_s)
+
+Derivatives of the potential `U` of `gaussian_beam_derivatives` for a distribution with the
+covariance matrix `[sigma_xx sigma_xy; sigma_xy sigma_yy]`, whose derivative with respect to `s` is
+`[dsigma_xx dsigma_xy; dsigma_xy dsigma_yy]`.
+"""
+function coupled_beam_derivatives(x, y, sigma_xx, sigma_xy, sigma_yy, dsigma_xx, dsigma_xy, dsigma_yy)
+  # In the principal axes, which a round beam does not have: near one, the expansion in the matrix
+  # R = [e f; f -e], covariance (total/2)*(I + R), is used instead (R^2 = r^2*I)
+  T = float_type(typeof(x))
+  threshold = T == Float64 ? T(1e-3) : T(0.03)
+  @FastGTPSA begin
+    total = sigma_xx + sigma_yy
+    e = (sigma_xx - sigma_yy)/total
+    f = 2*sigma_xy/total
+    r2 = e*e + f*f
+  end
+  near_round = r2 < threshold*threshold
+  all(near_round) && return _coupled_beam_round(x, y, total/2, e, f, r2, dsigma_xx, dsigma_xy, dsigma_yy)
+
+  # (a round beam in another lane of a Vec: any other size, its result is not used)
+  e_1 = vifelse(near_round, one(e), e)
+  f_1 = vifelse(near_round, zero(f), f)
+  r = sqrt(vifelse(near_round, one(r2), r2))
+  # The axis closest to x is 1, so the angle is at most 45 degrees (and 0 without coupling)
+  swap = e_1 < 0
+  cos_2 = vifelse(swap, -e_1, e_1)/r
+  sin_2 = vifelse(swap, -f_1, f_1)/r
+  c = sqrt((1 + cos_2)/2)
+  s = sin_2/(2*c)
+  @FastGTPSA begin
+    large = total/2*(1 + r)
+    # (the determinant over the other one: 1 - r loses digits for a flat beam)
+    small = (sigma_xx*(sigma_yy/total) - sigma_xy*(sigma_xy/total))*2/(1 + r)
+    x_1 =  c*x + s*y
+    x_2 = -s*x + c*y
+  end
+  sigma_1 = vifelse(swap, small, large)
+  sigma_2 = vifelse(swap, large, small)
+  U_1, U_2, U_11, U_22 = gaussian_beam_derivatives(x_1, x_2, sigma_1, sigma_2)
+  diff = total*vifelse(swap, -r, r)
+  @FastGTPSA begin
+    # U does not change if the beam and the point are rotated together
+    U_12 = (x_2*U_1 - x_1*U_2)/diff
+    dsigma_11 = c*c*dsigma_xx + 2*c*s*dsigma_xy + s*s*dsigma_yy
+    dsigma_22 = s*s*dsigma_xx - 2*c*s*dsigma_xy + c*c*dsigma_yy
+    dsigma_12 = c*s*(dsigma_yy - dsigma_xx) + (c*c - s*s)*dsigma_xy
+    # ∂U/∂sigma_ij = U_ij/2
+    U_s = (dsigma_11*U_11 + dsigma_22*U_22)/2 + dsigma_12*U_12
+    U_x = c*U_1 - s*U_2
+    U_y = s*U_1 + c*U_2
+  end
+  any(near_round) || return U_x, U_y, U_s
+
+  rx, ry, rs = _coupled_beam_round(x, y, total/2, e, f, r2, dsigma_xx, dsigma_xy, dsigma_yy)
+  return vifelse(near_round, rx, U_x), vifelse(near_round, ry, U_y), vifelse(near_round, rs, U_s)
+end
+
+# As _gaussian_beam_round, with the vector X = (x, y) and h = r*v:
+#   ∇U = -1/sigma2*∫_0^1 (1 - v*R)*X*(1 - h^2)^(-3/2)*E(v) dv,
+#   E(v) = exp(-(v*t - v^2*D)/(1 - h^2)), t = X'*X/(2*sigma2), D = X'*R*X/(2*sigma2)
+# It is a polynomial in e and f, so also its derivatives are regular at a round beam
+function _coupled_beam_round(x, y, sigma2, e, f, r2, dsigma_xx, dsigma_xy, dsigma_yy)
+  T = float_type(typeof(x))
+  @FastGTPSA begin
+    Rx = e*x + f*y
+    Ry = f*x - e*y
+    t = (x*x + y*y)/(2*sigma2)
+    D = (x*Rx + y*Ry)/(2*sigma2)
+  end
+  F, _ = _exp_moments(t)
+  # ∫ v^l*(1 - h^2)^(-3/2)*E dv, and with (1 - h^2)^(-5/2): each through the order in r that is left
+  # after its factors R
+  J_0 = _coupled_round_integral(T(3/2), T(15/8), F, t, D, r2, 0, Val(4))
+  J_1 = _coupled_round_integral(T(3/2), T(15/8), F, t, D, r2, 1, Val(3))
+  K_1 = _coupled_round_integral(T(5/2), T(35/8), F, t, D, r2, 1, Val(4))
+  K_2 = _coupled_round_integral(T(5/2), T(35/8), F, t, D, r2, 2, Val(3))
+  K_3 = _coupled_round_integral(T(5/2), T(35/8), F, t, D, r2, 3, Val(2))
+  @FastGTPSA begin
+    U_x = (Rx*J_1 - x*J_0)/sigma2
+    U_y = (Ry*J_1 - y*J_0)/sigma2
+    U_xx = (e*J_1 - J_0 + (x*x*K_1 - 2*x*Rx*K_2 + Rx*Rx*K_3)/sigma2)/sigma2
+    U_yy = (-e*J_1 - J_0 + (y*y*K_1 - 2*y*Ry*K_2 + Ry*Ry*K_3)/sigma2)/sigma2
+    U_xy = (f*J_1 + (x*y*K_1 - (x*Ry + y*Rx)*K_2 + Rx*Ry*K_3)/sigma2)/sigma2
+    U_s = (dsigma_xx*U_xx + dsigma_yy*U_yy)/2 + dsigma_xy*U_xy
+  end
+  return U_x, U_y, U_s
+end
+
+# ∫_0^1 v^l*W(h^2)*E(v) dv through r^N, W = 1 + w2*h^2 + w4*h^4, D ~ r
+@inline function _coupled_round_integral(w2, w4, F, t, D, r2, l, ::Val{N}) where {N}
+  @FastGTPSA @inbounds begin
+    D2 = D*D
+    J = F[l+1] + D*F[l+3] + r2*(w2*F[l+3] - t*F[l+4]) + D2/2*F[l+5]
+    if N >= 3
+      J = J + D*(r2*((1 + w2)*F[l+5] - t*F[l+6]) + D2/6*F[l+7])
+    end
+    if N >= 4
+      J = J + r2*r2*(w4*F[l+5] - (1 + w2)*t*F[l+6] + t*t/2*F[l+7]) +
+          r2*D2*((1 + w2/2)*F[l+7] - t/2*F[l+8]) + D2*D2/24*F[l+9]
+    end
+  end
+  return J
+end
+
 # F_n(t) = ∫_0^1 v^n*exp(-v*t) dv for n = 0, ..., 9 and t >= 0, and exp(-t). For t < 10 by the
 # (then stable) downward recursion from the series of F_9, above by the upward one
 function _exp_moments(t)

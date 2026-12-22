@@ -1,5 +1,6 @@
 # Weak-strong beam-beam interaction (BeamBeamKick, src/kernels/beam_beam.jl)
 using Random
+using LinearAlgebra: eigen
 
 @testset "Beam-beam" begin
   proton = Species("proton")
@@ -11,6 +12,18 @@ using Random
   strong = (; species_strong=electron, n_particles_strong=2e13, sigma_x_strong=2e-3,
             sigma_y_strong=1e-3, sigma_z_strong=0.05, beta_x_strong=0.2, beta_y_strong=0.1,
             alpha_x_strong=0.3, alpha_y_strong=-0.2, E_strong=1e9)
+  # The same beam as a covariance matrix of (x, dx/ds, y, dy/ds), and one with transverse coupling,
+  # tilted by ~30 degrees at s = 0 and changing its tilt along s
+  twiss(sigma, beta, alpha) = sigma^2*SA[1 -alpha/beta; -alpha/beta (1 + alpha^2)/beta^2]
+  covariance(p) = [twiss(p.sigma_x_strong, p.beta_x_strong, p.alpha_x_strong) zeros(2, 2);
+                   zeros(2, 2) twiss(p.sigma_y_strong, p.beta_y_strong, p.alpha_y_strong)]
+  with_covariance(p, covariance_strong) = (; species_strong=p.species_strong,
+    n_particles_strong=p.n_particles_strong, sigma_z_strong=p.sigma_z_strong, E_strong=p.E_strong, covariance_strong)
+  # (a symplectic matrix: rotations by different angles of x, y and of the phase space planes)
+  mix(a, b) = (c = cos(a); s = sin(a); L = [1 0 0 b; 0 1 0 0; 0 b 1 0; 0 0 0 1];
+               L*kron([c -s; s c], [1 0; 0 1]))
+  coupled = with_covariance(strong, (M = mix(0.5, 0.03); M*covariance(strong)*M'))
+
   v0 = [ 1e-3  0.02 -5e-4 -0.01  0.0   0.0;
         -2e-3  0.01  1e-3  0.03  0.01  0.05;
          3e-3 -0.03 -2e-3  0.02 -0.02 -0.04]
@@ -39,12 +52,10 @@ using Random
     E_s = get(p, :E_strong, Inf)
     k = k_scale*(isfinite(E_s) ? -Ksol*R(species, E)/R(p.species_strong, E_s) : 0.0)
     A = SA[0 1 0 0; 0 0 0 k; 0 0 0 1; 0 -k 0 0]
-    # Uncoupled in the canonical momenta x' - k*y/2, y' + k*x/2 at s = 0
-    twiss(sigma, beta, alpha) = sigma^2*SA[1 -alpha/beta; -alpha/beta (1 + alpha^2)/beta^2]
-    sx = twiss(p.sigma_x_strong, p.beta_x_strong, p.alpha_x_strong)
-    sy = twiss(p.sigma_y_strong, p.beta_y_strong, p.alpha_y_strong)
+    # The covariance is that of the canonical momenta x' - k*y/2, y' + k*x/2 at s = 0
+    cov = haskey(p, :covariance_strong) ? p.covariance_strong : covariance(p)
     can = SA[1 0 0 0; 0 1 k/2 0; 0 0 1 0; -k/2 0 0 1]
-    S0 = can*[sx zeros(2, 2); zeros(2, 2) sy]*can'
+    S0 = can*SMatrix{4,4}(cov)*can'
     # Gradient, and the s derivative Σ_ij'*U_ij/2, from the principal axes of the covariance
     function strong_field(x, y, s)
       M = exp(A*s)
@@ -130,7 +141,10 @@ using Random
              (electron, 100e9, 0.005, true, strong_rad),
              # A low energy strong beam, strongly focused and rotated by the solenoid
              (proton, 3e9, 2.0, false, merge(strong, (; E_strong=0.3e9))),
-             (proton, 3e9, 0.8, false, merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2))))
+             (proton, 3e9, 0.8, false, merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2))),
+             # With transverse coupling
+             (proton, 3e9, 0.0, false, coupled), (proton, 3e9, 2.0, false, merge(coupled, (; E_strong=0.3e9))),
+             (electron, 100e9, 0.005, true, merge(coupled, (; n_particles_strong=2e15))))
     for (species, E, Ksol, rad, p) in cases
       ele = BeamBeam(; tracking_method=tm, rad_damping=rad, p...)
       Ksol == 0 || (ele.Ksol = Ksol)
@@ -145,6 +159,13 @@ using Random
       end
     end
     # Negative controls: the solenoid turns the strong beam the other way, or does not act on it
+    v = track_bb(v0, BeamBeam(; tracking_method=tm, coupled...)).coords.v[2,:]
+    for (i, j) in ((1, 3), (1, 4), (2, 3), (2, 4)) # (each element of the coupling matters)
+      cov = copy(coupled.covariance_strong)
+      cov[i,j] *= 0.9
+      cov[j,i] *= 0.9
+      @test !isapprox(v, reference(v0[2,:], merge(coupled, (; covariance_strong=cov)); species=proton, E=3e9)[1], atol=1e-8)
+    end
     low = merge(strong, (; E_strong=0.3e9))
     v = track_bb(v0, BeamBeam(; tracking_method=tm, Ksol=2.0, low...)).coords.v[2,:]
     @test !isapprox(v, reference(v0[2,:], low; species=proton, E=3e9, Ksol=2.0, k_scale=-1)[1], atol=1e-5)
@@ -215,7 +236,9 @@ using Random
   @testset "Symplecticity, derivatives" begin
     J = kron([1 0 0; 0 1 0; 0 0 1], [0 1; -1 0])
     round_beam = merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2))
-    for p in (strong, round_beam), order in (2, 4), kw in ((;), (; Ksol=0.8))
+    # Coupled, and round at s = 0 but with coupling elsewhere
+    coupled_round = with_covariance(round_beam, (M = [1 0 0 0; 0 1 0.5 0; 0 0 1 0; 0.5 0 0 1]; M*covariance(merge(round_beam, (; alpha_y_strong=0.3)))*M'))
+    for p in (strong, round_beam, coupled, coupled_round), order in (2, 4), kw in ((;), (; Ksol=0.8))
       ele = BeamBeam(; tracking_method=BeamBeamKick(; order, n_steps=2), kw..., p...)
       f(x) = vec(track_one(x, ele))
       function track_one(x, ele)
@@ -297,7 +320,8 @@ using Random
     # A strong beam that is round for some of the particles of a SIMD vector (at their s)
     crossing = merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2, alpha_y_strong=0.3 + 1e-3))
     v = repeat(v0, 7).*range(-1, 1, length=21)
-    for p in (strong, crossing), Ksol in (0.0, 0.8), rad_damping in (false, true)
+    coupled_crossing = with_covariance(crossing, (M = [1 0 0 0; 0 1 1e-3 0; 0 0 1 0; 1e-3 0 0 1]; M*covariance(crossing)*M'))
+    for p in (strong, crossing, coupled, coupled_crossing), Ksol in (0.0, 0.8), rad_damping in (false, true)
       ele = BeamBeam(; rad_damping, Ksol, p...)
       b = track_bb(v, ele; spin=true)
       # One particle at a time, KernelAbstractions
@@ -314,15 +338,17 @@ using Random
       @test all(==(BeamTracking.STATE_ALIVE), b.coords.state)
     end
     # Too large transverse momentum: lost; no allocations per particle
-    ele = BeamBeam(; strong...)
-    b = track_bb([0.0 0.8 0 0.8 0 0; 0 0 0 0 0 0], ele)
-    @test b.coords.state[1] != BeamTracking.STATE_ALIVE && b.coords.state[2] == BeamTracking.STATE_ALIVE
-    allocs = map((8, 80)) do n
-      b = track_bb(zeros(n, 6), ele; spin=true)
-      track!(b, ele; notify=false)
-      @allocated track!(b, ele; notify=false)
+    for p in (strong, coupled)
+      ele = BeamBeam(; p...)
+      b = track_bb([0.0 0.8 0 0.8 0 0; 0 0 0 0 0 0], ele)
+      @test b.coords.state[1] != BeamTracking.STATE_ALIVE && b.coords.state[2] == BeamTracking.STATE_ALIVE
+      allocs = map((8, 80)) do n
+        b = track_bb(zeros(n, 6), ele; spin=true)
+        track!(b, ele; notify=false)
+        @allocated track!(b, ele; notify=false)
+      end
+      @test allocs[1] == allocs[2]
     end
-    @test allocs[1] == allocs[2]
   end
 
   @testset "Reference species, time, prepared tracking" begin
@@ -375,6 +401,45 @@ using Random
     @test batched[1,:] ≈ static(1e-3)[1,:] rtol=1e-12
     @test batched[2,:] ≈ static(2e-3)[2,:] rtol=1e-12
     @test static(1e-3 + 0*Time()) ≈ static(1e-3) rtol=1e-12
+    # The same with a covariance matrix
+    cov = coupled.covariance_strong
+    static_cov(c) = track!(Bunch(repeat(v0[1:1,:], 2)), line(BeamBeam(; coupled..., covariance_strong=c)); notify=false).coords.v
+    @test static_cov(cov .+ 0*Time()) ≈ static_cov(cov) rtol=1e-12
+    @test !isapprox(static_cov(cov .* (1 + 1e8*Time())), static_cov(cov), atol=1e-5)
+    batched = static_cov([BatchParam([c, 2c]) for c in cov])
+    @test batched[1,:] ≈ static_cov(cov)[1,:] rtol=1e-12
+    @test batched[2,:] ≈ static_cov(2cov)[2,:] rtol=1e-12
+    bl = line(BeamBeam(; coupled..., Ksol=0.8, rad_damping=true))
+    b1 = Bunch(copy(v0))
+    track!(b1, ext.prepare(b1, bl; notify=false))
+    @test b1.coords.v == track!(Bunch(copy(v0)), bl; notify=false).coords.v
+  end
+
+  @testset "Covariance matrix of the strong beam" begin
+    # Without coupling: the same as with the Twiss parameters
+    for kw in ((;), (; Ksol=0.8))
+      b = track_bb(v0, BeamBeam(; kw..., strong...); spin=true)
+      b1 = track_bb(v0, BeamBeam(; kw..., with_covariance(strong, covariance(strong))...); spin=true)
+      @test b1.coords.v ≈ b.coords.v rtol=1e-13
+      @test b1.coords.q ≈ b.coords.q rtol=1e-13
+      # Rotated by any angle, with the particle
+      for a in (0.3, pi/4, 1.2, pi/2, 2.5)
+        M = kron([cos(a) -sin(a); sin(a) cos(a)], [1 0; 0 1])
+        M6 = [M zeros(4, 2); zeros(2, 4) [1 0; 0 1]]
+        b1 = track_bb(v0*M6', BeamBeam(; kw..., with_covariance(strong, M*covariance(strong)*M')...))
+        @test b1.coords.v*M6 ≈ b.coords.v rtol=1e-12
+        # (the tilt of the element does the same)
+        isempty(kw) && @test track_bb(v0*M6', BeamBeam(; tilt=a, strong...)).coords.v ≈ b1.coords.v rtol=1e-12
+        isempty(kw) && a != pi/2 && @test !isapprox(track_bb(v0*M6', BeamBeam(; tilt=-a, strong...)).coords.v, b1.coords.v, rtol=1e-5)
+      end
+    end
+    cov = coupled.covariance_strong
+    with(i, j, x) = (c = Matrix{Float64}(cov); c[i,j] = x; c)
+    @test_throws "must not be set together" track_bb(v0, BeamBeam(; coupled..., sigma_x_strong=1e-3))
+    @test_throws "must not be set together" track_bb(v0, BeamBeam(; coupled..., beta_y_strong=1.0))
+    @test_throws "symmetric" track_bb(v0, BeamBeam(; coupled..., covariance_strong=with(1, 3, 0.0)))
+    @test_throws "covariance matrix" track_bb(v0, BeamBeam(; coupled..., covariance_strong=with(4, 4, 0.0)))
+    @test_throws "covariance matrix" track_bb(v0, BeamBeam(; coupled..., covariance_strong=zeros(4, 4)))
   end
 
   @testset "Crossing angle, offset, errors" begin
@@ -417,6 +482,27 @@ using Random
       d = collect(BeamTracking.gaussian_beam_derivatives(x, y, 1 + r, 1 - r))
       @test d[1:2] ≈ u[1:2] atol=1e-12
       @test d[3:4] ≈ u[3:4] atol=1e-11
+    end
+
+    # Coupled: against the same in the principal axes, below and above the switch (r is the same
+    # rotated), and U_s against the change of U_x, U_y: ∂U_s/∂x = ∂U_x/∂s
+    uncoupled(X, C) = begin
+      F = eigen((C + C')/2)
+      u = F.vectors'*X
+      return F.vectors*collect(BeamTracking.gaussian_beam_derivatives(u[1], u[2], F.values...)[1:2])
+    end
+    coupled_field(X, C, dC) = BeamTracking.coupled_beam_derivatives(X[1], X[2], C[1,1], C[1,2], C[2,2], dC[1,1], dC[1,2], dC[2,2])
+    dC = [0.3 -0.2; -0.2 -0.1]
+    for r in (0.0, 0.9e-3, 1.1e-3, 0.3, 0.99), a in (0.0, 0.4, pi/4, 1.3, pi/2, 2.2), X in ([0.3, -0.7], [-2.0, 1.0], [4.0, 3.0], [0.0, 0.0])
+      Rot = [cos(a) -sin(a); sin(a) cos(a)]
+      C = Rot*[1 + r 0; 0 1 - r]*Rot'
+      Ux, Uy, Us = coupled_field(X, C, dC)
+      @test [Ux, Uy] ≈ uncoupled(X, C) atol=1e-12
+      dU_dX = ForwardDiff.gradient(X -> coupled_field(X, C, dC)[3], X)
+      dU_ds = ForwardDiff.derivative(s -> collect(coupled_field(X, C + s*dC, dC)[1:2]), 0.0)
+      @test dU_dX ≈ dU_ds atol=2e-9
+      h = 1e-4
+      r == 0.99 || @test dU_ds ≈ (uncoupled(X, C + h*dC) - uncoupled(X, C - h*dC))/2h atol=1e-7
     end
 
     # Faddeeva function: values on the axes, no overflow far away, and Taylor coefficients on both

@@ -65,7 +65,7 @@ end
 
 
 """
-    beam_beam!(i, coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, sigma_z, zeta, w, w2, w3)
+    beam_beam!(i, coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
 
 Thin map of the whole beam-beam interaction at the interaction point (from the plane s = 0 back
 to it), of second order kicks at the nodes of `beam_beam_nodes`.
@@ -81,17 +81,18 @@ to it), of second order kicks at the nodes of `beam_beam_nodes`.
                by -h*s), or `nothing` without solenoid
 - `coeff`:     N*q_strong/(4π*ε_0*c*p_over_q_ref): φ = coeff*U*λ, U the potential of
                `gaussian_beam_derivatives`, λ the longitudinal density of the strong beam
-- `size_x`, `size_y`: Variance of the strong beam as a function of s: (c_0, c_1, c_2) of
+- `size_x`, `size_xy`, `size_y`: Covariances <x²>, <xy>, <y²> of the strong beam (`size_xy` is
+               `nothing` without coupling) as functions of s: (c_0, c_1, c_2) of
                c_0 + c_1*s + c_2*s^2, in the solenoid c_0*C^2 + c_1*C*S + c_2*S^2 in its Larmor
                frame, C = cos(h*s), S = sin(h*s)/h
 - `sigma_z`:   Rms length of the strong beam
 - `zeta`, `w`, `w2`, `w3`: See `beam_beam_nodes`
 """
-@makekernel fastgtpsa=true function beam_beam!(i, coords::Coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, sigma_z, zeta, w, w2, w3)
+@makekernel fastgtpsa=true function beam_beam!(i, coords::Coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
   n = length(zeta)
   enter_light_cone!(i, coords, tilde_m, a, Ksol, zeta[1]*sigma_z)
   for k in 1:n
-    beam_beam_kick!(i, coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z))
+    beam_beam_kick!(i, coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z))
     if k < n
       light_cone_drift!(i, coords, tilde_m, a, Ksol, (zeta[k+1] - zeta[k])*sigma_z)
     end
@@ -227,7 +228,7 @@ end
 # Kick of the strong beam on the plane ζ (eq. 12), with its spin rotation and radiation damping.
 # w, w2: integrals of λ(-2ζ) and of its square over the substep. x, y and Z do not change, so its
 # field is the same in all parts
-@makekernel fastgtpsa=true function beam_beam_kick!(i, coords::Coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, zeta, w, w2, w3)
+@makekernel fastgtpsa=true function beam_beam_kick!(i, coords::Coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta, w, w2, w3)
   v = coords.v
   # The strong beam at the place where the particle meets this plane (hourglass effect)
   s = zeta + v[i,ZI]/2
@@ -238,8 +239,13 @@ end
     sigma_yy = size_y[1] + s*(size_y[2] + s*size_y[3])
     dsigma_xx = size_x[2] + 2*s*size_x[3]
     dsigma_yy = size_y[2] + 2*s*size_y[3]
+    if !isnothing(size_xy)
+      sigma_xy = size_xy[1] + s*(size_xy[2] + s*size_xy[3])
+      dsigma_xy = size_xy[2] + 2*s*size_xy[3]
+    end
   else
-    # In the solenoid: focused in the Larmor frame (x, y), where it stays uncoupled
+    # In the solenoid: focused in the Larmor frame (x, y), where the
+    # field does not couple its planes
     hs = h*s
     sin_hs, cos_hs = sincos(hs)
     x = cos_hs*v[i,XI] - sin_hs*v[i,YI]
@@ -250,11 +256,19 @@ end
     sigma_yy = cos_hs*(cos_hs*size_y[1] + S*size_y[2]) + S*S*size_y[3]
     dsigma_xx = 2*cos_hs*(dC*size_x[1] + S*size_x[3]) + (cos_hs*cos_hs + dC*S)*size_x[2]
     dsigma_yy = 2*cos_hs*(dC*size_y[1] + S*size_y[3]) + (cos_hs*cos_hs + dC*S)*size_y[2]
+    if !isnothing(size_xy)
+      sigma_xy = cos_hs*(cos_hs*size_xy[1] + S*size_xy[2]) + S*S*size_xy[3]
+      dsigma_xy = 2*cos_hs*(dC*size_xy[1] + S*size_xy[3]) + (cos_hs*cos_hs + dC*S)*size_xy[2]
+    end
   end
-  U_x, U_y, U_xx, U_yy = gaussian_beam_derivatives(x, y, sigma_xx, sigma_yy)
   # Its fields, divided by λ (c = 1): E = -∇φ - ∂As/∂t and B = ∇×As, As = -φ. The derivatives of λ
   # cancel in Es, and ∂U/∂sigma_xx = U_xx/2
-  U_s = (dsigma_xx*U_xx + dsigma_yy*U_yy)/2
+  if isnothing(size_xy)
+    U_x, U_y, U_xx, U_yy = gaussian_beam_derivatives(x, y, sigma_xx, sigma_yy)
+    U_s = (dsigma_xx*U_xx + dsigma_yy*U_yy)/2
+  else
+    U_x, U_y, U_s = coupled_beam_derivatives(x, y, sigma_xx, sigma_xy, sigma_yy, dsigma_xx, dsigma_xy, dsigma_yy)
+  end
   if !isnothing(h)
     # The Larmor frame turns: ∂x/∂s = -h*y, ∂y/∂s = h*x
     U_s = U_s + h*(x*U_y - y*U_x)
