@@ -12,7 +12,6 @@
   # Nothing in the element, which is thin
   bbp = ele.beambeamparams
   isnothing(bbp) && return kc
-  !ele.universalparams.rad_fluctuations || error("BeamBeamKick does not support rad_fluctuations. Try rad_fluctuations = false instead")
   isnullspecies(bbp.species_strong) && error("The BeamBeamParams of the element have no species_strong set")
   # (comparisons of time dependent sizes are false)
   (bbp.sigma_x_strong <= 0 || bbp.sigma_y_strong <= 0 || bbp.sigma_z_strong <= 0) &&
@@ -43,17 +42,26 @@
   size_x = strong_beam_size(bbp.sigma_x_strong, bbp.beta_x_strong, bbp.alpha_x_strong)
   size_y = strong_beam_size(bbp.sigma_y_strong, bbp.beta_y_strong, bbp.alpha_y_strong)
 
-  # Radiation damping coefficient of deterministic_radiation_field!, in Float64
+  # Radiation coefficients of deterministic_radiation_field! and stochastic_radiation_field!, in
+  # Float64
+  q = chargeof(bunch.species)
+  gamma_0 = 1/tilde_m/beta_0
   if ele.universalparams.rad_damping
-    q = chargeof(bunch.species)
-    gamma_0 = 1/tilde_m/beta_0
     rad_coeff = 2/3/(4*pi*EPS_0)*(q*q)/mc2*(gamma_0*gamma_0*gamma_0)
   else
     rad_coeff = nothing
   end
+  if isprimitivetype(eltype(bunch.coords.v)) && ele.universalparams.rad_fluctuations
+    backend = get_backend(bunch.coords.v)
+    fluct_coeff = 55/(24*sqrt(3))/(4*pi*EPS_0)*H_BAR*C_LIGHT*(q*q)/(mc2*mc2)*
+                  (gamma_0*gamma_0*gamma_0*gamma_0*gamma_0)
+  else
+    backend = nothing
+    fluct_coeff = nothing
+  end
 
   nodes = BeamTracking.beam_beam_nodes(Val{tm.order}(), Val{tm.n_steps}())
-  params = (rad_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, bbp.sigma_z_strong, nodes...)
+  params = (rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, bbp.sigma_z_strong, nodes...)
   return push(kc, make_kernel_call(BeamTracking.beam_beam!, params))
 end
 

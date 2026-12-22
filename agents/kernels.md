@@ -521,6 +521,11 @@ Forms (file: function; why; how a change shows):
     kicks). ~1e-12 in a real machine (45.6 GeV, 2 T). Damping in the drifts themselves (damp, rotate,
     damp) was tried: order 2 made the spin worse, order 4 resolved all of it but takes five steps per
     drift (maintainer: not elegant).
+  - Fluctuations (`beam_beam_fluctuations!`): the Gaussian model of `stochastic_radiation_field!`, field of
+    the strong beam alone (the solenoid's can't be undone on the way from and to s = 0, cross terms
+    neglected). One kick per step at its middle node, with ∫λ³ of the whole step: substeps of orders
+    >= 4 can be negative (negative variance). Beamstrahlung emits ~1 photon per crossing: the
+    variance is right, the tails are not.
   - Bassetti-Erskine loses digits near a round beam (second derivatives eps/r²: 4e-10 at r = 5e-4),
     so below |r| = 1e-3 (Float32: 0.03) an expansion through r⁴ is used.
   - `faddeeva`: Weideman's rational function, 40 terms (Float64: max 7 eps against BigFloat; 36: 33;

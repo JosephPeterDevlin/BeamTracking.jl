@@ -21,11 +21,12 @@
 # those of a particle lost there).
 
 """
-    beam_beam_nodes(Val(order), Val(n_steps)) -> (zeta, w, w2)
+    beam_beam_nodes(Val(order), Val(n_steps)) -> (zeta, w, w2, w3)
 
 The kicks of the integration through a Gaussian strong beam of rms length 1: the position `zeta`
 of each kick, and the integrals of the density λ(-2ζ) (`w`) and of its square (`w2`) over the
-substep. The steps are uniform in u = erf(√(2/(order + 1))*ζ) in (-1, 1) (eq. 18), which takes ζ
+substep, and of its cube over the whole step at the middle kick of the step, 0 at the others (`w3`,
+for the variance of the radiation: substeps of the higher orders are negative). The steps are uniform in u = erf(√(2/(order + 1))*ζ) in (-1, 1) (eq. 18), which takes ζ
 from -∞ to ∞. Requires a scheme with all its substeps inside the step.
 """
 @generated function beam_beam_nodes(::Val{order}, ::Val{n_steps}) where {order,n_steps}
@@ -42,7 +43,7 @@ from -∞ to ∞. Requires a scheme with all its substeps inside the step.
   # (precise also near its ends)
   xi(f) = f < 1/2 ? -SpecialFunctions.erfcinv(Float64(2*f)) :
                      SpecialFunctions.erfcinv(Float64(2*(1 - f)))
-  zeta, w, w2 = Float64[], Float64[], Float64[]
+  zeta, w, w2, w3 = Float64[], Float64[], Float64[], Float64[]
   for step in 1:n_steps, j in eachindex(ws)
     f_1 = (step - 1 + sum(big, ws[1:j-1]; init=big(0.0)))/n_steps
     f_2 = j == length(ws) ? big(step)/n_steps : (step - 1 + sum(big, ws[1:j]))/n_steps
@@ -50,20 +51,29 @@ from -∞ to ∞. Requires a scheme with all its substeps inside the step.
     push!(zeta, sqrt((order + 1)/2)*xi((f_1 + f_2)/2))
     push!(w, SpecialFunctions.erf(sqrt(order + 1)*xi_1, sqrt(order + 1)*xi_2)/4) # (eq. 16)
     push!(w2, SpecialFunctions.erf(sqrt(2*(order + 1))*xi_1, sqrt(2*(order + 1))*xi_2)/(8*sqrt(pi)))
+    if 2*j - 1 == length(ws)
+      # (the ends of the step)
+      x_1, x_2 = sqrt(3*(order + 1)) .* (xi(big(step - 1)/n_steps), xi(big(step)/n_steps))
+      push!(w3, SpecialFunctions.erf(x_1, x_2)*sqrt(pi/6)/2/(2*pi)^(3/2))
+    else
+      push!(w3, 0.0)
+    end
   end
   N = length(zeta)
-  return :($(SVector{N}(zeta)), $(SVector{N}(w)), $(SVector{N}(w2)))
+  return :($(SVector{N}(zeta)), $(SVector{N}(w)), $(SVector{N}(w2)), $(SVector{N}(w3)))
 end
 
 
 """
-    beam_beam!(i, coords, rad_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, sigma_z, zeta, w, w2)
+    beam_beam!(i, coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, sigma_z, zeta, w, w2, w3)
 
 Thin map of the whole beam-beam interaction at the interaction point (from the plane s = 0 back
 to it), of second order kicks at the nodes of `beam_beam_nodes`.
 
 ## Arguments
-- `rad_coeff`: Radiation damping coefficient (2/3)*r_c*γ_0^3, or `nothing` without radiation
+- `rad_coeff`: Radiation damping coefficient (2/3)*r_c*γ_0^3, or `nothing` without it
+- `backend`, `fluct_coeff`: Backend of the random numbers, and coefficient of the radiation
+               fluctuations 55/(24√3)*r_c*ħc/mc²*γ_0^5, or `nothing` without them
 - `tilde_m`:   1/(βγ)_0
 - `a`:         Anomalous magnetic moment
 - `Ksol`:      Normalized solenoid strength, or `nothing` without solenoid
@@ -75,13 +85,13 @@ to it), of second order kicks at the nodes of `beam_beam_nodes`.
                c_0 + c_1*s + c_2*s^2, in the solenoid c_0*C^2 + c_1*C*S + c_2*S^2 in its Larmor
                frame, C = cos(h*s), S = sin(h*s)/h
 - `sigma_z`:   Rms length of the strong beam
-- `zeta`, `w`, `w2`: See `beam_beam_nodes`
+- `zeta`, `w`, `w2`, `w3`: See `beam_beam_nodes`
 """
-@makekernel fastgtpsa=true function beam_beam!(i, coords::Coords, rad_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, sigma_z, zeta, w, w2)
+@makekernel fastgtpsa=true function beam_beam!(i, coords::Coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, sigma_z, zeta, w, w2, w3)
   n = length(zeta)
   enter_light_cone!(i, coords, tilde_m, a, Ksol, zeta[1]*sigma_z)
   for k in 1:n
-    beam_beam_kick!(i, coords, rad_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z)
+    beam_beam_kick!(i, coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z))
     if k < n
       light_cone_drift!(i, coords, tilde_m, a, Ksol, (zeta[k+1] - zeta[k])*sigma_z)
     end
@@ -217,7 +227,7 @@ end
 # Kick of the strong beam on the plane ζ (eq. 12), with its spin rotation and radiation damping.
 # w, w2: integrals of λ(-2ζ) and of its square over the substep. x, y and Z do not change, so its
 # field is the same in all parts
-@makekernel fastgtpsa=true function beam_beam_kick!(i, coords::Coords, rad_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, zeta, w, w2)
+@makekernel fastgtpsa=true function beam_beam_kick!(i, coords::Coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_y, zeta, w, w2, w3)
   v = coords.v
   # The strong beam at the place where the particle meets this plane (hourglass effect)
   s = zeta + v[i,ZI]/2
@@ -277,6 +287,12 @@ end
   if !isnothing(rad_coeff)
     beam_beam_radiation!(i, coords, rad_coeff, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, K_sol/2)
   end
+  if !isnothing(fluct_coeff)
+    # (one kick per step)
+    if !(w3 == 0)
+      beam_beam_fluctuations!(i, coords, backend, fluct_coeff, tilde_m, Ksol, ex, ey, es, bx, by, w3)
+    end
+  end
 end
 
 
@@ -322,10 +338,7 @@ end
   betax = px_k/rel_p
   betay = py_k/rel_p
   betas = ps/rel_p
-  e_dot_beta = ex*betax + ey*betay + es*betas
-  fx = ex - e_dot_beta*betax - betas*by
-  fy = ey - e_dot_beta*betay + betas*bx
-  fs = es - e_dot_beta*betas + betax*by - betay*bx
+  fx, fy, fs = transverse_force(ex, ey, es, bx, by, betax, betay, betas)
   field_2 = (fx*fx + fy*fy + fs*fs)*w2
   if !isnothing(Ksol)
     field_2 = field_2 + 2*Ksol*(fx*betay - fy*betax)*w
@@ -339,6 +352,68 @@ end
   new_px = v[i,PXI] + dr*px_k
   new_py = v[i,PYI] + dr*py_k
   new_pz = v[i,PZI] + (dr*ps + dE)/2
+  v[i,PXI] = vifelse(alive, new_px, v[i,PXI])
+  v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
+  v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+end
+
+
+# The force perpendicular to the direction beta of the particle
+@inline function transverse_force(ex, ey, es, bx, by, betax, betay, betas)
+  @FastGTPSA begin
+    e_dot_beta = ex*betax + ey*betay + es*betas
+    fx = ex - e_dot_beta*betax - betas*by
+    fy = ey - e_dot_beta*betay + betas*bx
+    fs = es - e_dot_beta*betas + betax*by - betay*bx
+  end
+  return fx, fy, fs
+end
+
+
+# Radiation fluctuations in the field of the strong beam, as in stochastic_radiation_field!: a
+# Gaussian change of |p| of variance fluct_coeff*|p|^4*F^3 dl, F^3 ~ λ^3 (w3), dl = |p|*dζ/P. Without
+# the solenoid, whose fluctuations are those of the solenoids around this (thin) element (they
+# can't be undone on the way from and to s = 0)
+@makekernel fastgtpsa=true function beam_beam_fluctuations!(i, coords::Coords, backend, fluct_coeff, tilde_m, Ksol, ex, ey, es, bx, by, w3)
+  v = coords.v
+  px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
+  betax = px_k/rel_p
+  betay = py_k/rel_p
+  betas = ps/rel_p
+  fx, fy, fs = transverse_force(ex, ey, es, bx, by, betax, betay, betas)
+  field_2 = fx*fx + fy*fy + fs*fs
+  field_1 = sqrt(field_2)
+  # Unit vector along beta x F (perpendicular to each other)
+  good_field = (field_1 > 0)
+  field_safe = vifelse(good_field, field_1, one(field_1))
+  nx = (betay*fs - betas*fy)/field_safe
+  ny = (betas*fx - betax*fs)/field_safe
+
+  rel_p2 = rel_p*rel_p
+  sigma = sqrt(fluct_coeff*rel_p2*rel_p2*rel_p/P*field_2*field_1*w3)
+  T = float_type(typeof(sigma))
+  # (T folded at compile time: no Float64 on GPUs)
+  sigma_theta = sqrt(T(13)/T(55))*tilde_m/E
+  dp, theta = gaussian_random(backend, sigma, sigma_theta)
+  s, c = sincos(theta)
+  dpx = dp*(c*betax + s*nx)
+  dpy = dp*(c*betay + s*ny)
+
+  # |p| changes by dp, and with it E and ps
+  dp2 = dp*(2*rel_p + dp)
+  dps2 = dp2 - dpx*(2*px_k + dpx) - dpy*(2*py_k + dpy)
+  E2 = E*E + dp2
+  ps2 = ps*ps + dps2
+  good_momenta = (ps2 > 0) & (rel_p + dp > 0)
+  alive_at_start = alive
+  coords.state[i] = vifelse(!good_momenta & alive_at_start, STATE_LOST, coords.state[i])
+  alive = (coords.state[i] == STATE_ALIVE)
+  one_1 = one(ps2)
+  dE = dp2/(sqrt(vifelse(good_momenta, E2, one_1)) + E)
+  dps = dps2/(sqrt(vifelse(good_momenta, ps2, one_1)) + ps)
+  new_px = v[i,PXI] + dpx
+  new_py = v[i,PYI] + dpy
+  new_pz = v[i,PZI] + (dE + dps)/2
   v[i,PXI] = vifelse(alive, new_px, v[i,PXI])
   v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
   v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])

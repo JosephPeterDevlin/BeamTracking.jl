@@ -1,4 +1,5 @@
 # Weak-strong beam-beam interaction (BeamBeamKick, src/kernels/beam_beam.jl)
+using Random
 
 @testset "Beam-beam" begin
   proton = Species("proton")
@@ -243,6 +244,55 @@
     @test maximum(abs, M*J*M' - J) > 1e-4
   end
 
+  @testset "Radiation fluctuations" begin
+    # Against the textbook variances (Sands) for a particle that hardly moves in the strong beam:
+    # 55/(24√3) r_e ħc/mc² γ^5 ∫|F/P0|^3 ds for pz, with the field of the strong beam at
+    # s = ct, and 13/55/γ^2 of that perpendicular to the plane of the force. N particles: the
+    # relative error of a variance is sqrt(2/N), the tolerance 5 times that
+    N = 40_000
+    E = 100e9
+    mc2 = massof(electron)
+    gamma = E/mc2
+    p = (; species_strong=electron, n_particles_strong=1e13, sigma_x_strong=2e-3,
+         sigma_y_strong=1e-3, sigma_z_strong=0.01)
+    x, y = 1.5e-3, 0.7e-3
+    Ux, Uy, = BeamTracking.gaussian_beam_derivatives(x, y, p.sigma_x_strong^2, p.sigma_y_strong^2)
+    r_e = 1/(4pi*BeamTracking.EPS_0*mc2)
+    # Force 2*E of density λ(2s), over P0
+    F(s) = 2*p.n_particles_strong*r_e/gamma*hypot(Ux, Uy)*exp(-(2s)^2/(2*p.sigma_z_strong^2))/
+           (sqrt(2pi)*p.sigma_z_strong)
+    ds = p.sigma_z_strong/200
+    C_q = 55/(24*sqrt(3))*r_e*BeamTracking.H_BAR*BeamTracking.C_LIGHT/mc2
+    variance = C_q*gamma^5*sum(F(s)^3 for s in -800ds:ds:800ds)*ds
+    sample_var(x) = (m = sum(x)/length(x); sum(abs2, x .- m)/(length(x) - 1))
+    v = repeat([x 0 y 0 0 0], N)
+    # Perpendicular to the force (which is along (Ux, Uy))
+    perpendicular(v) = (v[:,2]*Uy - v[:,4]*Ux)/hypot(Ux, Uy)
+    for (order, n_steps, T, spin, kw) in ((2, 20, Float64, false, (;)), (4, 10, Float64, true, (;)),
+                                          (8, 4, Float64, false, (;)), (4, 10, Float32, false, (;)),
+                                          (4, 10, Float64, false, (; use_KA=true)))
+      ele = BeamBeam(; tracking_method=BeamBeamKick(; order, n_steps), rad_fluctuations=true, p...)
+      Random.seed!(1)
+      b = track_bb(v, ele; species=electron, E, T, spin, kw...)
+      @test all(==(STATE_ALIVE), b.coords.state)
+      @test sample_var(Float64.(b.coords.v[:,6])) ≈ variance rtol=5*sqrt(2/N)
+      # (no damping: the mean is that of the kick itself)
+      off = track_bb(v[1:1,:], BeamBeam(; tracking_method=ele.tracking_method, p...); species=electron, E, T)
+      @test abs(sum(b.coords.v[:,6])/N - off.coords.v[1,6]) < 5*sqrt(variance/N)
+      if T == Float64
+        @test sample_var(perpendicular(b.coords.v)) ≈ 13/55/gamma^2*variance rtol=5*sqrt(8/N)
+      end
+    end
+    # In a solenoid too; none without a strong beam, and none for TPS
+    b = track_bb(v, BeamBeam(; rad_fluctuations=true, rad_damping=true, Ksol=1e-3, p...); species=electron, E)
+    @test sample_var(b.coords.v[:,6]) ≈ variance rtol=5*sqrt(2/N)
+    b = track_bb(v0, BeamBeam(; rad_fluctuations=true, Ksol=0.8, p..., n_particles_strong=1e-10); species=electron, E)
+    @test b.coords.v ≈ v0 atol=1e-15
+    f(rad_fluctuations) = (b = Bunch(reshape(v0[2,:] + @vars(D1), 1, 6); species=electron, p_over_q_ref=R(electron, E));
+                           track!(b, BeamBeam(; rad_fluctuations, p...); notify=false).coords.v)
+    @test all(normTPS.(f(true) - f(false)) .== 0)
+  end
+
   @testset "Number types, lanes, launch" begin
     # A strong beam that is round for some of the particles of a SIMD vector (at their s)
     crossing = merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2, alpha_y_strong=0.3 + 1e-3))
@@ -341,7 +391,6 @@
     @test !isapprox(misaligned(; kw..., y_rot=-0.02), b.coords.v, atol=1e-6)
 
     @test_throws "zero length" track_bb(v0, BeamBeam(; L=1.0, strong...))
-    @test_throws "rad_fluctuations" track_bb(v0, BeamBeam(; rad_fluctuations=true, strong...))
     @test_throws "only compatible with a solenoid" track_bb(v0, BeamBeam(; Kn1L=0.1, strong...))
     @test_throws "AlignmentParams" track_bb(v0, BeamBeam(; Ksol=0.1, x_offset=1e-3, strong...))
     @test_throws "must be > 0" track_bb(v0, BeamBeam(; strong..., sigma_z_strong=0))
