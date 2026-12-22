@@ -2,13 +2,13 @@
   u = 2*s - 1 # transforming (0,1) to (-1,1)
   L = 2*L
 
-  # spin and radiation
-
   if first
     first_bb_drift!(i, coords, order, sigma_z, L/2)
   else
     bb_drift!(i, coords, u, order, sigma_z, L/2)
   end
+
+  # spin and radiation go into kick function to reuse Faddeeva
 
   bb_kick!(i, coords, u, order, kick_coeff, beta_x, beta_y, sigma_x, sigma_y, sigma_z, L)
 
@@ -17,8 +17,6 @@
   else
     bb_drift!(i, coords, u + L/2, order, sigma_z, L/2)
   end
-
-  # spin and radiation
 end
 
 
@@ -88,7 +86,7 @@ end
 
   L_eff = order*sigma_z*(erfinv(u + L) - erfinv(u))
   pt2 = v[i,PXI]*v[i,PXI] + v[i,PYI]*v[i,PYI]
-  rel_p_unsafe = 1 + 2*v[i,PZI]
+  rel_p_unsafe = 1 + v[i,PZI]
   good_momenta = (rel_p_unsafe > 0)
   alive_at_start = (coords.state[i] == STATE_ALIVE)
   coords.state[i] = vifelse(!good_momenta & alive_at_start, STATE_LOST, coords.state[i])
@@ -96,9 +94,9 @@ end
   rel_p_1 = one(rel_p_unsafe)
   rel_p = vifelse(good_momenta, rel_p_unsafe, rel_p_1)
 
-  new_x = v[i,XI] + 2*v[i,PXI]/rel_p*L_eff
-  new_y = v[i,YI] + 2*v[i,PYI]/rel_p*L_eff
-  new_z = v[i,ZI] - 2*pt2/(rel_p*rel_p)*L_eff
+  new_x = v[i,XI] + v[i,PXI]/rel_p*L_eff
+  new_y = v[i,YI] + v[i,PYI]/rel_p*L_eff
+  new_z = v[i,ZI] - pt2/(2*rel_p*rel_p)*L_eff
   v[i,XI] = vifelse(alive, new_x, v[i,XI])
   v[i,YI] = vifelse(alive, new_y, v[i,YI])
   v[i,ZI] = vifelse(alive, new_z, v[i,ZI])
