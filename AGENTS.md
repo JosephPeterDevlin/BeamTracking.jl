@@ -74,7 +74,7 @@ with `HardEdge(cylindrical_dipole)`).
 - One file per tracking method, each defining `body(tm, kc, bunch, ele)` (the body only: the
   magnetic edges are kernels of their own, pushed by `universal!`): 
   `driftkick_bl.jl`, `matrixkick_bl.jl`, `solenoidkick_bl.jl`, `bendkick_bl.jl`, `implicit_bl.jl`, 
-  `exact_bl.jl`, `rk4_bl.jl`. `sagancavity_bl.jl` has its own `universal!(…, tm::SaganCavity, …)` 
+  `exact_bl.jl`, `rk4_bl.jl`, `beambeamkick_bl.jl`. `sagancavity_bl.jl` has its own `universal!(…, tm::SaganCavity, …)` 
   with the same signature.
 
 ### Pipeline
@@ -290,7 +290,7 @@ image size). Read it before changing anything that runs per particle or per elem
   `SaganCavity`, `RK4`. There is no default: kind constructors choose one (Solenoid/RFCavity/
   CrabCavity → SolenoidKick, SBend → BendKick, Quadrupole → MatrixKick, Sextupole/Octupole/
   Multipole/Drift/kickers → DriftKick, Marker/BPM/Patch/Map and zero length → Exact, 
-  BeamBeam → Implicit).
+  BeamBeam → BeamBeamKick, a thin element that keeps it).
 - Element settings in `UniversalParams`: `n_steps`/`ds_step` (per slice, one independent 
   variable), `n_slices`, `fringe_at`, `fringe_in`, `fringe_out` (`Union{Nothing,HardEdge}`, the
   models; `fringe_at` the ends that use them), `rad_damping`, `rad_fluctuations`; IBS in 

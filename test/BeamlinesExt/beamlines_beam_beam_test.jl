@@ -1,0 +1,394 @@
+# Weak-strong beam-beam interaction (BeamBeamKick, src/kernels/beam_beam.jl)
+
+@testset "Beam-beam" begin
+  proton = Species("proton")
+  electron = Species("electron")
+  R(species, E) = Beamlines.E_to_R(species, E)
+
+  # Low energy, large angles and a strong beam with a large hourglass effect, so that every term
+  # (mass, angles, solenoid, energy change) is far above the errors
+  strong = (; species_strong=electron, n_particles_strong=2e13, sigma_x_strong=2e-3,
+            sigma_y_strong=1e-3, sigma_z_strong=0.05, beta_x_strong=0.2, beta_y_strong=0.1,
+            alpha_x_strong=0.3, alpha_y_strong=-0.2, E_strong=1e9)
+  v0 = [ 1e-3  0.02 -5e-4 -0.01  0.0   0.0;
+        -2e-3  0.01  1e-3  0.03  0.01  0.05;
+         3e-3 -0.03 -2e-3  0.02 -0.02 -0.04]
+
+  function track_bb(v, ele; species=proton, E=3e9, spin=false, T=Float64, kwargs...)
+    q = spin ? repeat(T[1 0 0 0], size(v, 1)) : nothing
+    b = Bunch(T.(v), q; species, p_over_q_ref=R(species, E))
+    track!(b, ele; notify=false, kwargs...)
+    return b
+  end
+
+  # Independent reference: the Lorentz force, T-BMT, and radiation reaction equations in the lab
+  # frame (x, y, s, p, S) with c = 1, integrated with RK4 in ζ = (s + t)/2 through the strong beam
+  # and without it from and to s = 0 (the element is thin). The strong beam's covariance matrix is
+  # transported by the linear motion of its particles (x, x', y, y') in the solenoid
+  function reference(v, p; species, E, Ksol=0.0, rad=false, n=4000, mass_scale=1, k_scale=1,
+                     solenoid_rad=true)
+    mc2 = massof(species)
+    a = gyromagnetic_anomaly(species)
+    P0 = sqrt(E^2 - mc2^2)
+    m = mc2/P0*mass_scale
+    EPS_0 = BeamTracking.EPS_0
+    coeff = p.n_particles_strong*chargeof(p.species_strong)*chargeof(species)/(4pi*EPS_0*P0)
+    C = rad ? 2/3*chargeof(species)^2/(4pi*EPS_0*mc2)*(E/mc2)^3 : 0.0
+    # x'' = k*y', y'' = -k*x' with k = q*Bs/ps of the strong particles, ps < 0
+    E_s = get(p, :E_strong, Inf)
+    k = k_scale*(isfinite(E_s) ? -Ksol*R(species, E)/R(p.species_strong, E_s) : 0.0)
+    A = SA[0 1 0 0; 0 0 0 k; 0 0 0 1; 0 -k 0 0]
+    # Uncoupled in the canonical momenta x' - k*y/2, y' + k*x/2 at s = 0
+    twiss(sigma, beta, alpha) = sigma^2*SA[1 -alpha/beta; -alpha/beta (1 + alpha^2)/beta^2]
+    sx = twiss(p.sigma_x_strong, p.beta_x_strong, p.alpha_x_strong)
+    sy = twiss(p.sigma_y_strong, p.beta_y_strong, p.alpha_y_strong)
+    can = SA[1 0 0 0; 0 1 k/2 0; 0 0 1 0; -k/2 0 0 1]
+    S0 = can*[sx zeros(2, 2); zeros(2, 2) sy]*can'
+    # Gradient, and the s derivative Σ_ij'*U_ij/2, from the principal axes of the covariance
+    function strong_field(x, y, s)
+      M = exp(A*s)
+      S = M*S0*M'
+      dS = A*S + S*A'
+      th = atan(2S[1,3], S[1,1] - S[3,3])/2
+      c, sn = cos(th), sin(th)
+      Rot = SA[c sn; -sn c]
+      Sp = Rot*SA[S[1,1] S[1,3]; S[1,3] S[3,3]]*Rot'
+      X = Rot*SA[x, y]
+      U1, U2, U11, U22 = BeamTracking.gaussian_beam_derivatives(X[1], X[2], Sp[1,1], Sp[2,2])
+      d = 1e-6
+      U12 = (BeamTracking.gaussian_beam_derivatives(X[1], X[2] + d, Sp[1,1], Sp[2,2])[1] -
+             BeamTracking.gaussian_beam_derivatives(X[1], X[2] - d, Sp[1,1], Sp[2,2])[1])/2d
+      H = Rot'*SA[U11 U12; U12 U22]*Rot
+      G = Rot'*SA[U1, U2]
+      return G[1], G[2], (dS[1,1]*H[1,1] + 2dS[1,3]*H[1,2] + dS[3,3]*H[2,2])/2
+    end
+    dot3(a, b) = a[1]*b[1] + a[2]*b[2] + a[3]*b[3]
+    cross3(a, b) = SA[a[2]*b[3]-a[3]*b[2], a[3]*b[1]-a[1]*b[3], a[1]*b[2]-a[2]*b[1]]
+    # d/dt of (x, y, s, p, S, t)
+    function rhs(u, beam)
+      r, pv, S, t = u[SA[1,2,3]], u[SA[4,5,6]], u[SA[7,8,9]], u[10]
+      En = sqrt(dot3(pv, pv) + m^2)
+      beta = pv/En
+      gamma = En/m
+      e = SA[0.0, 0.0, 0.0]
+      b_sol = SA[0.0, 0.0, Ksol]
+      b_beam = SA[0.0, 0.0, 0.0]
+      if beam
+        Ux, Uy, Us = strong_field(r[1], r[2], r[3])
+        sz = p.sigma_z_strong
+        lambda = coeff*exp(-(r[3] + t)^2/(2sz^2))/(sqrt(2pi)*sz)
+        e = -lambda*SA[Ux, Uy, Us]
+        b_beam = lambda*SA[-Uy, Ux, 0.0]
+      end
+      b = b_sol + b_beam
+      force = e + cross3(beta, b)
+      if rad
+        phat = pv/sqrt(dot3(pv, pv))
+        F = e - dot3(e, phat)*phat + cross3(phat, b)
+        G = cross3(phat, b_sol)
+        force -= C*dot3(pv, pv)*(dot3(F, F) - (solenoid_rad ? 0 : dot3(G, G)))*beta
+      end
+      om = -((a + 1/gamma)*b - a*gamma/(gamma + 1)*dot3(beta, b)*beta -
+             (a + 1/(gamma + 1))*cross3(beta, e))/m
+      return vcat(beta, force, cross3(om, S), SA[1.0])
+    end
+    f_zeta(u, beam) = (d = rhs(u, beam); d/((d[3] + 1)/2))
+    f_s(u, beam) = (d = rhs(u, beam); d/d[3])
+    function rk4(f, u, L, n, beam)
+      h = L/n
+      for _ in 1:n
+        k1 = f(u, beam); k2 = f(u + h/2*k1, beam); k3 = f(u + h/2*k2, beam); k4 = f(u + h*k3, beam)
+        u += h/6*(k1 + 2k2 + 2k3 + k4)
+      end
+      return u
+    end
+    x, px, y, py, z, pz = v
+    pxk, pyk = px + Ksol*y/2, py - Ksol*x/2
+    beta0 = (1 + pz)/sqrt((1 + pz)^2 + m^2)
+    out = map((SA[1.0,0,0], SA[0,1.0,0], SA[0,0,1.0])) do S
+      u = SA[x, y, 0.0, pxk, pyk, sqrt((1 + pz)^2 - pxk^2 - pyk^2), S[1], S[2], S[3], -z/beta0]
+      z1 = 4.5*p.sigma_z_strong
+      u = rk4(f_zeta, u, -z1 - u[10]/2, 1000, false)
+      u = rk4(f_zeta, u, 2z1, n, true)
+      rk4(f_s, u, -u[3], 1000, false)
+    end
+    u = out[1]
+    pn = sqrt(u[4]^2 + u[5]^2 + u[6]^2)
+    return ([u[1], u[4] - Ksol*u[2]/2, u[2], u[5] + Ksol*u[1]/2, -u[10]*pn/sqrt(pn^2 + m^2), pn - 1],
+            reduce(hcat, [collect(o[SA[7,8,9]]) for o in out]))
+  end
+  rotation(q) = reduce(hcat, [collect(quat_rotate(e, q)) for e in ((1,0,0), (0,1,0), (0,0,1))])
+
+  tm = BeamBeamKick(order=8, n_steps=20)
+
+  @testset "Against the equations of motion" begin
+    # species, energy, solenoid, radiation (electrons at an energy where they lose ~1e-3)
+    strong_rad = merge(strong, (; n_particles_strong=2e15))
+    cases = ((proton, 3e9, 0.0, false, strong), (proton, 3e9, 0.8, false, strong),
+             (electron, 1e9, 0.8, false, strong), (electron, 100e9, 0.0, true, strong_rad),
+             (electron, 100e9, 0.005, true, strong_rad),
+             # A low energy strong beam, strongly focused and rotated by the solenoid
+             (proton, 3e9, 2.0, false, merge(strong, (; E_strong=0.3e9))),
+             (proton, 3e9, 0.8, false, merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2))))
+    for (species, E, Ksol, rad, p) in cases
+      ele = BeamBeam(; tracking_method=tm, rad_damping=rad, p...)
+      Ksol == 0 || (ele.Ksol = Ksol)
+      b = track_bb(v0, ele; species, E, spin=true)
+      # (without spin the same orbit, up to rounding)
+      @test track_bb(v0, ele; species, E).coords.v ≈ b.coords.v rtol=1e-12
+      for i in 1:size(v0, 1)
+        v, M = reference(v0[i,:], p; species, E, Ksol, rad)
+        @test b.coords.v[i,:] ≈ v atol=2e-10
+        @test rotation(b.coords.q[i,:]) ≈ M atol=1e-8
+        @test maximum(abs, v - v0[i,:]) > 1e-3 # (the interaction is not weak)
+      end
+    end
+    # Negative controls: the solenoid turns the strong beam the other way, or does not act on it
+    low = merge(strong, (; E_strong=0.3e9))
+    v = track_bb(v0, BeamBeam(; tracking_method=tm, Ksol=2.0, low...)).coords.v[2,:]
+    @test !isapprox(v, reference(v0[2,:], low; species=proton, E=3e9, Ksol=2.0, k_scale=-1)[1], atol=1e-5)
+    @test !isapprox(v, reference(v0[2,:], low; species=proton, E=3e9, Ksol=2.0, k_scale=0)[1], atol=1e-5)
+    # Radiation in the solenoid alone (at a field where it is visible) is included up to a relative
+    # error of the order of the angles
+    v = track_bb(v0, BeamBeam(; tracking_method=tm, Ksol=0.2, rad_damping=true, strong_rad...);
+                 species=electron, E=100e9).coords.v
+    errors = map((true, false)) do solenoid_rad
+      maximum(1:3) do i
+        maximum(abs, v[i,:] - reference(v0[i,:], strong_rad; species=electron, E=100e9, Ksol=0.2,
+                                        rad=true, solenoid_rad)[1])
+      end
+    end
+    @test errors[1] < 0.03*errors[2]
+    # The terms left out in the paper (mass, solenoid) and radiation are visible
+    ele = BeamBeam(; tracking_method=tm, strong...)
+    v = track_bb(v0, ele).coords.v[2,:]
+    @test !isapprox(v, reference(v0[2,:], strong; species=proton, E=3e9, mass_scale=1.01)[1], atol=1e-7)
+    @test !isapprox(v, reference(v0[2,:], strong; species=proton, E=3e9, Ksol=0.1)[1], atol=1e-7)
+    v = track_bb(v0, BeamBeam(; tracking_method=tm, strong_rad...); species=electron, E=100e9).coords.v[2,:]
+    @test !isapprox(v, reference(v0[2,:], strong_rad; species=electron, E=100e9, rad=true)[1], atol=1e-4)
+  end
+
+  @testset "Order of convergence, no strong beam" begin
+    ref = track_bb(v0, BeamBeam(; tracking_method=BeamBeamKick(order=10, n_steps=20), Ksol=0.8, strong...); spin=true)
+    for (order, n) in ((2, 40), (4, 16), (6, 8), (8, 6))
+      err = map((n, 2n)) do n
+        b = track_bb(v0, BeamBeam(; tracking_method=BeamBeamKick(; order, n_steps=n), Ksol=0.8, strong...); spin=true)
+        max(maximum(abs, b.coords.v - ref.coords.v), maximum(abs, b.coords.q - ref.coords.q))
+      end
+      @test log2(err[1]/err[2]) > order - 0.7
+    end
+    # A negligible strong beam: the entrance and exit maps cancel, also in a solenoid
+    for Ksol in (0.0, 0.8)
+      b = track_bb(v0, BeamBeam(; strong..., n_particles_strong=1e-10, Ksol); spin=true)
+      @test b.coords.v ≈ v0 atol=1e-15
+      @test b.coords.q ≈ repeat([1.0 0 0 0], 3) atol=1e-14
+    end
+    # Also with radiation damping (that of the solenoids around the element is not repeated)
+    b = track_bb(v0, BeamBeam(; strong..., n_particles_strong=1e-10, Ksol=0.2, rad_damping=true);
+                 species=electron, E=100e9)
+    @test b.coords.v ≈ v0 atol=1e-15
+    # The same inside of a solenoid
+    function in_solenoid(n_particles_strong, ends)
+      b = Bunch(copy(v0), repeat([1.0 0 0 0], 3); species=proton, p_over_q_ref=R(proton, 3e9))
+      track!(b, Solenoid(L=0.4, Ksol=0.8, fringe_at=ends[1]); notify=false)
+      track!(b, BeamBeam(; strong..., n_particles_strong, Ksol=0.8); notify=false)
+      track!(b, Solenoid(L=0.6, Ksol=0.8, fringe_at=ends[2]); notify=false)
+      return b.coords
+    end
+    whole = Bunch(copy(v0), repeat([1.0 0 0 0], 3); species=proton, p_over_q_ref=R(proton, 3e9))
+    track!(whole, Solenoid(L=1.0, Ksol=0.8); notify=false)
+    no_edge = (Fringe.EntranceEnd, Fringe.ExitEnd)
+    b = in_solenoid(1e-10, no_edge)
+    @test b.v ≈ whole.coords.v atol=1e-14
+    @test b.q ≈ whole.coords.q atol=1e-13
+    # Edges at the interaction point (wrong: the field does not end there) change the spin, not the
+    # canonical coordinates
+    b1 = in_solenoid(strong.n_particles_strong, no_edge)
+    b2 = in_solenoid(strong.n_particles_strong, (Fringe.BothEnds, Fringe.BothEnds))
+    @test b1.v ≈ b2.v atol=1e-14
+    @test !isapprox(b1.q, b2.q, atol=1e-8)
+    # None: skipped
+    @test track_bb(v0, BeamBeam(; strong..., n_particles_strong=0)).coords.v == v0
+  end
+
+  @testset "Symplecticity, derivatives" begin
+    J = kron([1 0 0; 0 1 0; 0 0 1], [0 1; -1 0])
+    round_beam = merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2))
+    for p in (strong, round_beam), order in (2, 4), kw in ((;), (; Ksol=0.8))
+      ele = BeamBeam(; tracking_method=BeamBeamKick(; order, n_steps=2), kw..., p...)
+      f(x) = vec(track_one(x, ele))
+      function track_one(x, ele)
+        b = Bunch(reshape(x, 1, 6); species=proton, p_over_q_ref=R(proton, 3e9))
+        track!(b, ele; notify=false)
+        return b.coords.v
+      end
+      M = ForwardDiff.jacobian(f, v0[2,:])
+      @test M*J*M' ≈ J atol=1e-11
+      # GTPSA, scalar part and first order
+      v = reshape(v0[2,:] + @vars(D1), 1, 6)
+      m = vec(track_one(vec(v), ele))
+      @test GTPSA.jacobian(m) ≈ M rtol=1e-11
+      @test scalar.(m) ≈ f(v0[2,:]) rtol=1e-13
+      # Central differences
+      h = 1e-6
+      M_fd = reduce(hcat, [(f(v0[2,:] + h*(1:6 .== k)) - f(v0[2,:] - h*(1:6 .== k)))/2h for k in 1:6])
+      @test M ≈ M_fd rtol=1e-6
+    end
+    # Negative control: with radiation it is not symplectic
+    ele = BeamBeam(; tracking_method=BeamBeamKick(order=2, n_steps=2), rad_damping=true, strong..., n_particles_strong=2e15)
+    M = ForwardDiff.jacobian(v0[2,:]) do x
+      b = Bunch(reshape(x, 1, 6); species=electron, p_over_q_ref=R(electron, 100e9))
+      vec(track!(b, ele; notify=false).coords.v)
+    end
+    @test maximum(abs, M*J*M' - J) > 1e-4
+  end
+
+  @testset "Number types, lanes, launch" begin
+    # A strong beam that is round for some of the particles of a SIMD vector (at their s)
+    crossing = merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2, alpha_y_strong=0.3 + 1e-3))
+    v = repeat(v0, 7).*range(-1, 1, length=21)
+    for p in (strong, crossing), Ksol in (0.0, 0.8), rad_damping in (false, true)
+      ele = BeamBeam(; rad_damping, Ksol, p...)
+      b = track_bb(v, ele; spin=true)
+      # One particle at a time, KernelAbstractions
+      b1 = track_bb(v, ele; spin=true, use_explicit_SIMD=false)
+      b2 = track_bb(v, ele; spin=true, use_KA=true)
+      @test b.coords.v ≈ b1.coords.v rtol=1e-12
+      @test b.coords.q ≈ b1.coords.q rtol=1e-12
+      @test b2.coords.v ≈ b1.coords.v rtol=1e-12
+      @test b2.coords.q ≈ b1.coords.q rtol=1e-12
+      b32 = track_bb(v, ele; spin=true, T=Float32)
+      @test eltype(b32.coords.v) == Float32
+      @test b32.coords.v ≈ b.coords.v atol=2e-6
+      @test b32.coords.q ≈ b.coords.q atol=2e-5
+      @test all(==(BeamTracking.STATE_ALIVE), b.coords.state)
+    end
+    # Too large transverse momentum: lost; no allocations per particle
+    ele = BeamBeam(; strong...)
+    b = track_bb([0.0 0.8 0 0.8 0 0; 0 0 0 0 0 0], ele)
+    @test b.coords.state[1] != BeamTracking.STATE_ALIVE && b.coords.state[2] == BeamTracking.STATE_ALIVE
+    allocs = map((8, 80)) do n
+      b = track_bb(zeros(n, 6), ele; spin=true)
+      track!(b, ele; notify=false)
+      @allocated track!(b, ele; notify=false)
+    end
+    @test allocs[1] == allocs[2]
+  end
+
+  @testset "Reference species, time, prepared tracking" begin
+    ext = Base.get_extension(BeamTracking, :BeamTrackingBeamlinesExt)
+    R_e = R(electron, 1e9)
+    positron = Species("positron")
+    function line(ele; p_over_q_ref=R_e)
+      return Beamline([Drift(L=0.1), ele, Drift(L=0.1)]; species_ref=electron, p_over_q_ref)
+    end
+    # Positrons in an electron line: the strong beam and the solenoid field are physically fixed
+    b = Bunch(copy(v0), repeat([1.0 0 0 0], 3); species=positron)
+    track!(b, Beamline([BeamBeam(; Ksol=0.8, strong...)]; species_ref=electron, p_over_q_ref=R_e); notify=false)
+    b1 = track_bb(v0, BeamBeam(; Ksol=-0.8, strong...); species=positron, E=1e9, spin=true)
+    @test b.coords.v ≈ b1.coords.v rtol=1e-12
+    @test b.coords.q ≈ b1.coords.q rtol=1e-12
+
+    N = strong.n_particles_strong
+    v_static = track!(Bunch(copy(v0)), line(BeamBeam(; strong...)); notify=false).coords.v
+    # Time dependent number of particles: constant, and at the time of each particle
+    v = track!(Bunch(copy(v0)), line(BeamBeam(; strong..., n_particles_strong=N + 0*Time())); notify=false).coords.v
+    @test v ≈ v_static rtol=1e-12
+    v = track!(Bunch(copy(v0)), line(BeamBeam(; strong..., n_particles_strong=N*(1 + 1e8*Time()))); notify=false).coords.v
+    @test !isapprox(v, v_static, atol=1e-5)
+    # Batches
+    v = track!(Bunch(repeat(v0[1:1,:], 2)), line(BeamBeam(; strong..., n_particles_strong=BatchParam([N, 2N]))); notify=false).coords.v
+    v2 = track!(Bunch(repeat(v0[1:1,:], 2)), line(BeamBeam(; strong..., n_particles_strong=2N)); notify=false).coords.v
+    @test v[1,:] ≈ v_static[1,:] rtol=1e-12
+    @test v[2,:] ≈ v2[2,:] rtol=1e-12
+    # Prepared tracking, with a static and a ramped reference energy
+    for ref in (R_e, R_e*(1 + 1e6*Time())), kw in ((;), (; Ksol=0.8, rad_damping=true))
+      bl = line(BeamBeam(; kw..., strong...); p_over_q_ref=ref)
+      b = track!(Bunch(copy(v0)), bl; notify=false)
+      b1 = Bunch(copy(v0))
+      chains = ext.prepare(b1, bl; notify=false)
+      track!(b1, chains)
+      @test b1.coords.v == b.coords.v
+    end
+    # A fixed solenoid field under a ramp, also evaluated for each particle
+    for ramp_update_each_particle in (false, true)
+      bl = line(BeamBeam(; Bsol=2.0, rad_damping=true, strong...); p_over_q_ref=R_e*(1 + 1e6*Time()))
+      b = track!(Bunch(copy(v0)), bl; notify=false, ramp_update_each_particle)
+      b1 = Bunch(copy(v0))
+      track!(b1, ext.prepare(b1, bl; notify=false, ramp_update_each_particle))
+      @test b1.coords.v == b.coords.v
+      @test all(isfinite, b.coords.v)
+    end
+    # Time dependent and batched sizes (round for some particles)
+    static(s) = track!(Bunch(repeat(v0[1:1,:], 2)), line(BeamBeam(; strong..., sigma_y_strong=s)); notify=false).coords.v
+    batched = static(BatchParam([1e-3, 2e-3]))
+    @test batched[1,:] ≈ static(1e-3)[1,:] rtol=1e-12
+    @test batched[2,:] ≈ static(2e-3)[2,:] rtol=1e-12
+    @test static(1e-3 + 0*Time()) ≈ static(1e-3) rtol=1e-12
+  end
+
+  @testset "Crossing angle, offset, errors" begin
+    kw = (; x_offset=1e-3, y_offset=-5e-4, y_rot=0.02, x_rot=0.01)
+    misaligned(; kw...) = track_bb(v0, BeamBeam(; strong..., kw...)).coords.v
+    # The same with patches to the frame of the strong beam and back
+    b = track_bb(v0, LatElement(; L=0, tracking_method=Exact(), dx=1e-3, dy=-5e-4, dx_rot=0.01, dy_rot=0.02))
+    track!(b, BeamBeam(; strong...); notify=false)
+    # (back: the inverse rotation has no simple angles, so rotate first about y, then x, then shift)
+    track!(b, LatElement(; L=0, tracking_method=Exact(), dy_rot=-0.02*0, dx_rot=-0.01); notify=false)
+    track!(b, LatElement(; L=0, tracking_method=Exact(), dy_rot=-0.02); notify=false)
+    track!(b, LatElement(; L=0, tracking_method=Exact(), dx=-1e-3, dy=5e-4); notify=false)
+    @test misaligned(; kw...) ≈ b.coords.v atol=1e-10
+    @test !isapprox(misaligned(; kw..., y_rot=-0.02), b.coords.v, atol=1e-6)
+
+    @test_throws "zero length" track_bb(v0, BeamBeam(; L=1.0, strong...))
+    @test_throws "rad_fluctuations" track_bb(v0, BeamBeam(; rad_fluctuations=true, strong...))
+    @test_throws "only compatible with a solenoid" track_bb(v0, BeamBeam(; Kn1L=0.1, strong...))
+    @test_throws "AlignmentParams" track_bb(v0, BeamBeam(; Ksol=0.1, x_offset=1e-3, strong...))
+    @test_throws "must be > 0" track_bb(v0, BeamBeam(; strong..., sigma_z_strong=0))
+    @test_throws "species_strong" track_bb(v0, BeamBeam(; strong..., species_strong=Species()))
+    @test_throws "Try BeamBeamKick" track_bb(v0, BeamBeam(; tracking_method=Exact(), strong...))
+  end
+
+  @testset "Field of the strong beam" begin
+    # Against the integral of the potential, below and above the switch between the expansion about
+    # a round beam and Bassetti-Erskine, for both signs of sigma_x - sigma_y
+    function U(x, y, sxx, syy; n=20000)
+      f(v) = begin # (Simpson)
+        r = (sxx - syy)/(sxx + syy)
+        S = (sxx + syy)/2
+        E = exp(-v*(x^2/(1 + r*v) + y^2/(1 - r*v))/2S)
+        cx = 1/((1 + r*v)*sqrt((1 + r*v)*(1 - r*v)))
+        cy = 1/((1 - r*v)*sqrt((1 + r*v)*(1 - r*v)))
+        [-x/S*cx*E, -y/S*cy*E, -(1 - x^2*v/(S*(1 + r*v)))/S*cx*E, -(1 - y^2*v/(S*(1 - r*v)))/S*cy*E]
+      end
+      return sum((k in (0, n) ? 1 : isodd(k) ? 4 : 2)*f(k/n) for k in 0:n)/3n
+    end
+    for r in (0.0, 0.9e-3, 1.1e-3, 0.3, -0.9e-3, -1.1e-3, -0.9), (x, y) in ((0.3, -0.7), (-2.0, 1.0), (4.0, 3.0), (0.0, 0.0))
+      u = U(x, y, 1 + r, 1 - r)
+      d = collect(BeamTracking.gaussian_beam_derivatives(x, y, 1 + r, 1 - r))
+      @test d[1:2] ≈ u[1:2] atol=1e-12
+      @test d[3:4] ≈ u[3:4] atol=1e-11
+    end
+
+    # Faddeeva function: values on the axes, no overflow far away, and Taylor coefficients on both
+    # sides of the switch between GTPSA's wf and the rational function: w' = -2z*w + 2i/√π,
+    # w^(n+2) = -2z*w^(n+1) - 2(n+1)*w^(n)
+    for T in (Float64, Float32)
+      @test all(isapprox.(BeamTracking.faddeeva(T(0), T(1)), (0.427583576155807, 0), atol=4*eps(T)))
+      @test all(isapprox.(BeamTracking.faddeeva(T(1), T(0)), (exp(-1), 0.6071577058413937), atol=8*eps(T)))
+      @test all(isapprox.(BeamTracking.faddeeva(T(0), T(100)), (0.005641613782989433, 0), rtol=8*eps(T), atol=eps(T)/100))
+    end
+    x, y = @vars(Descriptor(2, 3))
+    for r in (0.5, 3.9, 4.1, 9.0, 30.0), phi in (0.1, 1.0, 2.5)
+      z = r*cis(phi)
+      w = [complex(BeamTracking.faddeeva(real(z), imag(z))...)]
+      push!(w, -2z*w[1] + 2im/sqrt(pi))
+      push!(w, -2z*w[2] - 2*w[1], -2z*(-2z*w[2] - 2*w[1]) - 4*w[2])
+      re, im_ = BeamTracking.faddeeva(real(z) + x, imag(z) + y)
+      # (the recursion loses digits ~|z|^2 per order)
+      for n in 0:3
+        @test complex(re[[n,0]], im_[[n,0]])*factorial(n) ≈ w[n+1] atol=1e-15*(2r + 2)^(n + 1)
+      end
+    end
+  end
+end

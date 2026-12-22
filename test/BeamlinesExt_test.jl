@@ -12,6 +12,7 @@
   include("BeamlinesExt/beamlines_prepared_test.jl")
   include("BeamlinesExt/beamlines_orientation_test.jl")
   include("BeamlinesExt/beamlines_fringe_test.jl")
+  include("BeamlinesExt/beamlines_beam_beam_test.jl")
 
   #------------------------------------------------------------------------------------------------
 

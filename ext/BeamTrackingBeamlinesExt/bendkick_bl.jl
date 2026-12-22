@@ -6,6 +6,7 @@
   isnothing(ele.fourpotentialparams) || error("BendKick is not compatible with elements containing FourPotentialParams. Try Implicit instead")
   isnothing(ele.rfparams) || error("BendKick is not compatible with elements containing RFParams")
   isnothing(ele.emfieldparams) || error("BendKick is not compatible with elements containing EMFieldParams. Try RK4 instead")
+  isnothing(ele.beambeamparams) || error("BendKick is not compatible with elements containing BeamBeamParams. Try BeamBeamKick instead")
   L != 0 || error("BendKick is not compatible with zero length elements. Try Exact instead")
 
   tilde_m, gamsqr_0, beta_0 = drift_params(ele)

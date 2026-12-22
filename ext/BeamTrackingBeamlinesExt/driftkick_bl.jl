@@ -8,6 +8,7 @@
   isnothing(ele.patchparams) || error("DriftKick is not compatible with elements containing PatchParams. Try Exact instead")
   isnothing(ele.fourpotentialparams) || error("DriftKick is not compatible with elements containing FourPotentialParams. Try Implicit instead")
   isnothing(ele.emfieldparams) || error("DriftKick is not compatible with elements containing EMFieldParams. Try RK4 instead")
+  isnothing(ele.beambeamparams) || error("DriftKick is not compatible with elements containing BeamBeamParams. Try BeamBeamKick instead")
   L != 0 || error("DriftKick is not compatible with zero length elements. Try Exact instead")
 
   tilde_m, gamsqr_0, beta_0 = drift_params(ele)

@@ -22,6 +22,7 @@ function universal!(
   emultipoleparams,
   emfieldparams,
   ibsparams,
+  beambeamparams,
   ref,
   ::Val{ramp_particle_energy_without_rf}, 
   ::Val{ramp_update_each_particle},
@@ -31,7 +32,7 @@ function universal!(
   kwargs...
 ) where {ramp_particle_energy_without_rf, ramp_update_each_particle, shift_time}
   ele = LoweredElement(universalparams, alignmentparams, bendparams, bmultipoleparams, patchparams, apertureparams, rfparams, 
-                       beamlineparams, mapparams, fourpotentialparams, emultipoleparams, emfieldparams, ibsparams, ref,
+                       beamlineparams, mapparams, fourpotentialparams, emultipoleparams, emfieldparams, ibsparams, beambeamparams, ref,
                        nrm, nothing, nothing)
   L = ele.universalparams.L
   coords = bunch.coords
@@ -40,6 +41,7 @@ function universal!(
   !isactive(bendparams) || error(lazy"SaganCavity Tracking through element $(fullele.name) with BendParams is undefined")
   !isactive(fourpotentialparams) || error(lazy"SaganCavity Tracking through element $(fullele.name) with FourPotentialParams is undefined")
   !isactive(emultipoleparams) || error(lazy"SaganCavity Tracking through element $(fullele.name) with EMultipoleParams is undefined")
+  !isactive(beambeamparams) || error(lazy"SaganCavity Tracking through element $(fullele.name) with BeamBeamParams is undefined")
   isactive(rfparams) || error(lazy"SaganCavity Tracking through element $(fullele.name) without RFParams is undefined")
   universalparams.n_steps == 1 || error("SaganCavity is not compatible with elements with n_steps > 1 (its kicks are set by n_cells). Try n_steps = 1 instead")
 

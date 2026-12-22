@@ -82,5 +82,6 @@ include("implicit_bl.jl")
 include("exact_bl.jl")
 include("rk4_bl.jl")
 include("sagancavity_bl.jl")
+include("beambeamkick_bl.jl")
 
 end

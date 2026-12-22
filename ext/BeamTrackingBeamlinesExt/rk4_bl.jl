@@ -7,6 +7,7 @@
   isnothing(ele.rfparams) || error("RK4 is not compatible with elements containing RFParams. Try SolenoidKick or DriftKick instead")
   isnothing(ele.mapparams) || error("RK4 is not compatible with elements containing MapParams. Try Exact instead")
   isnothing(ele.fourpotentialparams) || error("RK4 is not compatible with elements containing FourPotentialParams. Try Implicit instead")
+  isnothing(ele.beambeamparams) || error("RK4 is not compatible with elements containing BeamBeamParams. Try BeamBeamKick instead")
   isnothing(ele.emultipoleparams) || error("RK4 is not compatible with elements containing EMultipoleParams. For an electric dipole, try Exact instead")
 
   if isnothing(ele.bendparams)

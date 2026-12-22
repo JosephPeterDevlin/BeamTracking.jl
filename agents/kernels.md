@@ -506,6 +506,30 @@ Forms (file: function; why; how a change shows):
   a constant (multiply and shift); on GPUs consecutive threads still read consecutive elements 
   (coalesced); the CPU kernels are compute bound, so the SIMD gather does not show. Kept: 
   batches shorter than the bunch stay usable.
+- **Beam-beam** (`beam_beam.jl`, `gaussian_beam.jl`, Dec 2026). Derivation at the top of
+  `beam_beam.jl`: with ζ = (s + ct)/2, K = (π² + tilde_m²)/(2P) + 2φ, exact in the solenoid. Checked
+  against RK4 of the Lorentz force, Thomas-BMT and radiation reaction in the lab frame
+  (`beamlines_beam_beam_test.jl`: v 2e-10, spin 1e-8, kicks ~1e-2), the field against quadrature.
+  - The strong beam in the solenoid: uncoupled in its Larmor frame (turning by -h*s, h = half its
+    k; canonical Twiss parameters at s = 0), sizes c_0 C² + c_1 C S + c_2 S². Against covariances
+    transported by the linear motion (E_strong 0.3 GeV, Ksol 2): 3e-12, effect 3e-4.
+  - Radiation in the solenoid alone (`solenoid_damping`): the neighbouring solenoids damp along the
+    paths without the strong beam, and π² is constant between kicks, so what is left is a sum over
+    the kicks, -C Ksol² Δ(π² s/ps), applied with the radiation of the kick; the drifts stay exact and
+    nothing is left without a strong beam. 98% of the effect on the orbit (the rest is of the order
+    of the angles); the effect on the spin is not resolved (error ~80% of it: |p| on the way to the
+    kicks). ~1e-12 in a real machine (45.6 GeV, 2 T). Damping in the drifts themselves (damp, rotate,
+    damp) was tried: order 2 made the spin worse, order 4 resolved all of it but takes five steps per
+    drift (maintainer: not elegant).
+  - Bassetti-Erskine loses digits near a round beam (second derivatives eps/r²: 4e-10 at r = 5e-4),
+    so below |r| = 1e-3 (Float32: 0.03) an expansion through r⁴ is used.
+  - `faddeeva`: Weideman's rational function, 40 terms (Float64: max 7 eps against BigFloat; 36: 33;
+    48: 8) or 16 (Float32: 6 eps), in real arithmetic. Against Yi-Kai Kan's version (`Complex`,
+    48 terms, lanes one by one; M4, ns per particle): Float64 74 vs 82, `Vec{8}` 16 vs 81, Float32
+    22 vs 74, `Vec{16}` 3.6 vs 74; that one is also NaN for y > ~26 (0*exp(-z²)). TPS: GTPSA's `wf`
+    is 26-46x faster than the rational function (order 3: 0.9 vs 28 µs) but loses digits with |z|
+    and is wrong from |z| = 8 at order 3, so it is used for |z| < 4 only.
+  - `solenoid_spin!` is shared with `exact_solenoid!`, the scheme weights with the integrators.
 
 
 ### Kernel chains and prepared tracking

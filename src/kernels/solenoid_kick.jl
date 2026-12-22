@@ -97,24 +97,31 @@ end
   v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
 
   if !isnothing(coords.q) && !isnothing(a)
-    q = coords.q
-
-    beta_gamma = rel_p/tilde_m
-    beta_gamma2 = beta_gamma*beta_gamma
-    gamma_minus_1 = beta_gamma2/(1 + sqrt(1 + beta_gamma2))
-    coeff = a*ks*L*gamma_minus_1/rel_p2
-
-    o1 = coeff*px_k
-    o2 = coeff*py_k
-    o3 = -a*arg*(1 + pt2*gamma_minus_1/rel_p2)
-    q1 = expq((o1, o2, o3), alive)
-
-    arg_0 = zero(arg)
-    angle = vifelse(alive, -arg/2, arg_0)
-    s, c = sincos(angle)
-    q2 = (c, arg_0, arg_0, s)
-    q3 = quat_mul(q2, q1)
-    q4 = quat_mul(q3, q[i,Q0], q[i,QX], q[i,QY], q[i,QZ])
-    q[i,Q0], q[i,QX], q[i,QY], q[i,QZ] = q4
+    solenoid_spin!(i, coords, ks, tilde_m, a, L, arg, px_k, py_k, pt2, rel_p, rel_p2, alive)
   end
+end
+
+
+# Exact spin rotation in a solenoid over the length L: arg = ks*L/ps is the angle of the gyration,
+# (px_k, py_k) the transverse kinetic momentum at the entrance and pt2 its square
+@makekernel fastgtpsa=true function solenoid_spin!(i, coords::Coords, ks, tilde_m, a, L, arg, px_k, py_k, pt2, rel_p, rel_p2, alive)
+  q = coords.q
+
+  beta_gamma = rel_p/tilde_m
+  beta_gamma2 = beta_gamma*beta_gamma
+  gamma_minus_1 = beta_gamma2/(1 + sqrt(1 + beta_gamma2))
+  coeff = a*ks*L*gamma_minus_1/rel_p2
+
+  o1 = coeff*px_k
+  o2 = coeff*py_k
+  o3 = -a*arg*(1 + pt2*gamma_minus_1/rel_p2)
+  q1 = expq((o1, o2, o3), alive)
+
+  arg_0 = zero(arg)
+  angle = vifelse(alive, -arg/2, arg_0)
+  s, c = sincos(angle)
+  q2 = (c, arg_0, arg_0, s)
+  q3 = quat_mul(q2, q1)
+  q4 = quat_mul(q3, q[i,Q0], q[i,QX], q[i,QY], q[i,QZ])
+  q[i,Q0], q[i,QX], q[i,QY], q[i,QZ] = q4
 end

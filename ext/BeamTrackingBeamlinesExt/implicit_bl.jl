@@ -7,6 +7,7 @@
   isnothing(ele.patchparams) || error("Implicit is not compatible with elements containing PatchParams. Try Exact instead")
   isnothing(ele.mapparams) || error("Implicit is not compatible with elements containing MapParams. Try Exact instead")
   isnothing(ele.emfieldparams) || error("Implicit is not compatible with elements containing EMFieldParams. Try RK4 instead")
+  isnothing(ele.beambeamparams) || error("Implicit is not compatible with elements containing BeamBeamParams. Try BeamBeamKick instead")
 
   tilde_m, gamsqr_0, beta_0 = drift_params(ele)
 
