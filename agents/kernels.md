@@ -519,14 +519,17 @@ Forms (file: function; why; how a change shows):
   - The strong beam in the solenoid: the field does not couple its planes in its Larmor frame (turning by -h*s, h = half its
     k; canonical Twiss parameters at s = 0), sizes c_0 C² + c_1 C S + c_2 S². Against covariances
     transported by the linear motion (E_strong 0.3 GeV, Ksol 2): 3e-12, effect 3e-4.
-  - Radiation in the solenoid alone (`solenoid_damping`): the neighbouring solenoids damp along the
-    paths without the strong beam, and π² is constant between kicks, so what is left is a sum over
-    the kicks, -C Ksol² Δ(π² s/ps), applied with the radiation of the kick; the drifts stay exact and
-    nothing is left without a strong beam. 98% of the effect on the orbit (the rest is of the order
-    of the angles); the effect on the spin is not resolved (error ~80% of it: |p| on the way to the
-    kicks). ~1e-12 in a real machine (45.6 GeV, 2 T). Damping in the drifts themselves (damp, rotate,
-    damp) was tried: order 2 made the spin worse, order 4 resolved all of it but takes five steps per
-    drift (maintainer: not elegant).
+  - Radiation (`beam_beam_damping!`, `beam_beam_fluctuations!`): the functions of `radiation.jl`, with
+    pz instead of P - 1 around the call (`from_light_cone!`, `to_light_cone!`) and an effective length:
+    ∫λ² dζ (damping) or ∫λ³ dζ (fluctuations) times ds/dζ = ps/P. With a solenoid the cross term ~∫λ goes
+    in by completing the square.
+  - Damping in the solenoid alone: the neighbouring solenoids damp along the paths without the
+    strong beam, so each kick at s has the solenoid damping of the length s before it and -s after it
+    (π² is constant between kicks); the drifts stay exact and nothing is left without a strong beam.
+    98% of the effect on the orbit (the rest is of the order of the angles); the effect on the spin
+    is not resolved (|p| on the way to the kicks). ~1e-12 in a real machine (45.6 GeV, 2 T). Damping in
+    the drifts themselves (damp, rotate, damp) was tried: order 2 made the spin worse, order 4 resolved
+    all of it but takes five steps per drift (maintainer: not elegant).
   - Nodes (`beam_beam_nodes`): u = erf(√(2/c) ζ), c = order + 1 (the paper). The global error ~ ∫λ (dζ/du)^p dζ
     is finite for c > p only: below, the order drops to ~c (measured: order 4, slopes 2.5, 3.4, 3.7, 4.0
     for c = 2.5, 3.55, 4, 5). With few steps a smaller c is better (orders 8, 10: ~5x for c = 0.71(p+1)),

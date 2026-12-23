@@ -67,15 +67,14 @@ end
 
 
 """
-    beam_beam!(i, coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
+    beam_beam!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
 
 Thin map of the whole beam-beam interaction at the interaction point (from the plane s = 0 back
 to it), of second order kicks at the nodes of `beam_beam_nodes`.
 
 ## Arguments
-- `rad_coeff`: Radiation damping coefficient (2/3)*r_c*γ_0^3, or `nothing` without it
-- `backend`, `fluct_coeff`: Backend of the random numbers, and coefficient of the radiation
-               fluctuations 55/(24√3)*r_c*ħc/mc²*γ_0^5, or `nothing` without them
+- `radiation_params`: (q, mc2, E_ref) for the radiation damping, or `nothing` without it
+- `photon_params`: (backend, q, mc2, E_ref) for the radiation fluctuations, or `nothing` without them
 - `tilde_m`:   1/(βγ)_0
 - `a`:         Anomalous magnetic moment
 - `Ksol`:      Normalized solenoid strength, or `nothing` without solenoid
@@ -90,11 +89,11 @@ to it), of second order kicks at the nodes of `beam_beam_nodes`.
 - `sigma_z`:   Rms length of the strong beam
 - `zeta`, `w`, `w2`, `w3`: See `beam_beam_nodes`
 """
-@makekernel fastgtpsa=true function beam_beam!(i, coords::Coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
+@makekernel fastgtpsa=true function beam_beam!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
   n = length(zeta)
   enter_light_cone!(i, coords, tilde_m, a, Ksol, zeta[1]*sigma_z)
   for k in 1:n
-    beam_beam_kick!(i, coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z))
+    beam_beam_kick!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z))
     if k < n
       light_cone_drift!(i, coords, tilde_m, a, Ksol, (zeta[k+1] - zeta[k])*sigma_z)
     end
@@ -168,35 +167,46 @@ end
 end
 
 
+# From pz of the particle to P - 1. Returns E and |p|
+@inline function to_light_cone!(i, coords::Coords, tilde_m, Ksol)
+  @FastGTPSA begin @inbounds begin
+    v = coords.v
+    if isnothing(Ksol)
+      px_k = v[i,PXI]
+      py_k = v[i,PYI]
+    else
+      px_k = v[i,PXI] + v[i,YI] * Ksol / 2
+      py_k = v[i,PYI] - v[i,XI] * Ksol / 2
+    end
+    rel_p = 1 + v[i,PZI]
+    pt2 = px_k*px_k + py_k*py_k
+    ps2 = rel_p*rel_p - pt2
+    good_momenta = (ps2 > 0) & (rel_p > 0)
+    alive_at_start = (coords.state[i] == STATE_ALIVE)
+    coords.state[i] = vifelse(!good_momenta & alive_at_start, STATE_LOST, coords.state[i])
+    alive = (coords.state[i] == STATE_ALIVE)
+    ps2_1 = one(ps2)
+    ps = sqrt(vifelse(good_momenta, ps2, ps2_1))
+    rel_p = vifelse(good_momenta, rel_p, ps2_1)
+    tilde_m2 = tilde_m*tilde_m
+    E = sqrt(rel_p*rel_p + tilde_m2)
+
+    # P - 1 = pz + ((E - |p|) - (|p| - ps))/2
+    new_pz = v[i,PZI] + (tilde_m2/(E + rel_p) - pt2/(rel_p + ps))/2
+    v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+  end end
+  return E, rel_p
+end
+
+
 # From the plane s = 0 to the plane ζ (eq. 19)
 @makekernel fastgtpsa=true function enter_light_cone!(i, coords::Coords, tilde_m, a, Ksol, zeta)
   v = coords.v
-  if isnothing(Ksol)
-    px_k = v[i,PXI]
-    py_k = v[i,PYI]
-  else
-    px_k = v[i,PXI] + v[i,YI] * Ksol / 2
-    py_k = v[i,PYI] - v[i,XI] * Ksol / 2
-  end
-  rel_p = 1 + v[i,PZI]
-  pt2 = px_k*px_k + py_k*py_k
-  ps2 = rel_p*rel_p - pt2
-  good_momenta = (ps2 > 0) & (rel_p > 0)
-  alive_at_start = (coords.state[i] == STATE_ALIVE)
-  coords.state[i] = vifelse(!good_momenta & alive_at_start, STATE_LOST, coords.state[i])
+  E, rel_p = to_light_cone!(i, coords, tilde_m, Ksol)
   alive = (coords.state[i] == STATE_ALIVE)
-  ps2_1 = one(ps2)
-  ps = sqrt(vifelse(good_momenta, ps2, ps2_1))
-  rel_p = vifelse(good_momenta, rel_p, ps2_1)
-  tilde_m2 = tilde_m*tilde_m
-  E = sqrt(rel_p*rel_p + tilde_m2)
-
-  # P - 1 = pz + ((E - |p|) - (|p| - ps))/2
-  new_pz = v[i,PZI] + (tilde_m2/(E + rel_p) - pt2/(rel_p + ps))/2
   # Z = -t = z/β at s = 0, which is the plane ζ = t/2 for this particle
   new_z = v[i,ZI]*E/rel_p
-  v[i,ZI]  = vifelse(alive, new_z,  v[i,ZI])
-  v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+  v[i,ZI] = vifelse(alive, new_z, v[i,ZI])
   dzeta = zeta + v[i,ZI]/2
   light_cone_drift!(i, coords, tilde_m, a, Ksol, dzeta)
 end
@@ -230,7 +240,7 @@ end
 # Kick of the strong beam on the plane ζ (eq. 12), with its spin rotation and radiation damping.
 # w, w2: integrals of λ(-2ζ) and of its square over the substep. x, y and Z do not change, so its
 # field is the same in all parts
-@makekernel fastgtpsa=true function beam_beam_kick!(i, coords::Coords, rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta, w, w2, w3)
+@makekernel fastgtpsa=true function beam_beam_kick!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta, w, w2, w3)
   v = coords.v
   # The strong beam at the place where the particle meets this plane (hourglass effect)
   s = zeta + v[i,ZI]/2
@@ -287,9 +297,8 @@ end
   dpx = 2*w*ex
   dpy = 2*w*ey
   dP = w*es
-  if !isnothing(rad_coeff)
-    K_sol = solenoid_damping(i, coords, rad_coeff, tilde_m, Ksol, dpx, dpy, dP, s)
-    beam_beam_radiation!(i, coords, rad_coeff, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, K_sol/2)
+  if !isnothing(radiation_params)
+    beam_beam_damping!(i, coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, s)
   end
 
   if isnothing(coords.q)
@@ -300,13 +309,13 @@ end
     light_cone_kick!(i, coords, dpx/2, dpy/2, dP/2)
   end
 
-  if !isnothing(rad_coeff)
-    beam_beam_radiation!(i, coords, rad_coeff, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, K_sol/2)
+  if !isnothing(radiation_params)
+    beam_beam_damping!(i, coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, -s)
   end
-  if !isnothing(fluct_coeff)
+  if !isnothing(photon_params)
     # (one kick per step)
     if !(w3 == 0)
-      beam_beam_fluctuations!(i, coords, backend, fluct_coeff, tilde_m, Ksol, ex, ey, es, bx, by, w3)
+      beam_beam_fluctuations!(i, coords, photon_params, tilde_m, Ksol, ex, ey, es, bx, by, w3)
     end
   end
 end
@@ -327,129 +336,66 @@ end
 # Spin rotation in the field of the strong beam (that of the solenoid is in light_cone_transverse!)
 @makekernel fastgtpsa=true function beam_beam_spin!(i, coords::Coords, tilde_m, a, Ksol, ex, ey, es, bx, by, w)
   v = coords.v
-  px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
   c = c_light(eltype(v))
   bs = zero(bx)
   e_vec = (c*ex, c*ey, c*es)
   b_vec = (bx, by, bs)
-  # rotate_spin_field! takes pz of the particle, and the length ds = ps*dσ = ps*dζ/P
   pz_lc = v[i,PZI]
-  ax = v[i,PXI] - px_k
-  ay = v[i,PYI] - py_k
-  pz = pz_lc - (tilde_m*tilde_m/(E + rel_p) - pt2/(rel_p + ps))/2
-  L = ps*w/P
+  ax, ay, ps, P = from_light_cone!(i, coords, tilde_m, Ksol)
   g = 0
-  v[i,PZI] = vifelse(alive, pz, pz_lc)
-  rotate_spin_field!(i, coords, a, g, tilde_m, ax, ay, e_vec, b_vec, L)
+  rotate_spin_field!(i, coords, a, g, tilde_m, ax, ay, e_vec, b_vec, ps*w/P)
   v[i,PZI] = pz_lc
 end
 
 
-# Radiation damping in the field of the strong beam: d(1/|p|) = rad_coeff*F^2 dl along the path
-# dl = |p|*dζ/P, as in deterministic_radiation_field!, F the force per |p|. F^2 is that of the strong
-# beam (~λ^2: w2) and its cross term with the solenoid (~λ: w). K_sol: that of the solenoid alone
-@makekernel fastgtpsa=true function beam_beam_radiation!(i, coords::Coords, rad_coeff, tilde_m, Ksol, ex, ey, es, bx, by, w, w2, K_sol)
+# The functions of radiation.jl take pz of the particle, not P - 1. Returns the vector potential,
+# and ps and P, for lengths ds = ps*dζ/P
+@inline function from_light_cone!(i, coords::Coords, tilde_m, Ksol)
   v = coords.v
   px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
-  betax = px_k/rel_p
-  betay = py_k/rel_p
-  betas = ps/rel_p
-  fx, fy, fs = transverse_force(ex, ey, es, bx, by, betax, betay, betas)
-  field_2 = (fx*fx + fy*fy + fs*fs)*w2
-  if !isnothing(Ksol)
-    field_2 = field_2 + 2*Ksol*(fx*betay - fy*betax)*w
-  end
-  # The momentum changes by the factor 1/(1 + K) = 1 + dr, its direction does not
-  K = rad_coeff*rel_p*rel_p/P*field_2 + K_sol
-  dr = -K/(1 + K)
-  dp2 = rel_p*rel_p*dr*(2 + dr)
-  E_new = sqrt(E*E + dp2)
-  dE = dp2/(E_new + E)
-  new_px = v[i,PXI] + dr*px_k
-  new_py = v[i,PYI] + dr*py_k
-  new_pz = v[i,PZI] + (dr*ps + dE)/2
-  v[i,PXI] = vifelse(alive, new_px, v[i,PXI])
-  v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
-  v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+  @FastGTPSA begin @inbounds begin
+    ax = v[i,PXI] - px_k
+    ay = v[i,PYI] - py_k
+    new_pz = v[i,PZI] - (tilde_m*tilde_m/(E + rel_p) - pt2/(rel_p + ps))/2
+    v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+  end end
+  return ax, ay, ps, P
 end
 
 
-# The force perpendicular to the direction beta of the particle
-@inline function transverse_force(ex, ey, es, bx, by, betax, betay, betas)
-  @FastGTPSA begin
-    e_dot_beta = ex*betax + ey*betay + es*betas
-    fx = ex - e_dot_beta*betax - betas*by
-    fy = ey - e_dot_beta*betay + betas*bx
-    fs = es - e_dot_beta*betas + betax*by - betay*bx
+# Radiation damping in the field of the strong beam (e, b)*λ over half of a kick at s, w and w2 the
+# integrals of λ and λ^2. With the solenoid b_sol, the integral of the square of the field is
+#   w2*|(e, b) + (w/w2)*b_sol|^2 - (w^2/w2)*|b_sol|^2.
+# The solenoids around this (thin) element damp the particle along its paths without the strong beam,
+# to s = 0 and from there. A kick at s changes the path between s and 0: s_sol = s before the kick and
+# -s after it replace one by the other (a negative length undoes the damping)
+@makekernel fastgtpsa=true function beam_beam_damping!(i, coords::Coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w, w2, s_sol)
+  q, mc2, E_ref = radiation_params
+  c = c_light(eltype(coords.v))
+  e_vec = (c*ex, c*ey, c*es)
+  zero_0 = zero(bx)
+  ax, ay, ps, P = from_light_cone!(i, coords, tilde_m, Ksol)
+  if isnothing(Ksol)
+    deterministic_radiation_field!(i, coords, q, mc2, E_ref, 0, ax, ay, e_vec, (bx, by, zero_0), ps*w2/P)
+  else
+    ratio = w/w2
+    bs = ratio*Ksol + zero_0
+    deterministic_radiation_field!(i, coords, q, mc2, E_ref, 0, ax, ay, e_vec, (bx, by, bs), ps*w2/P)
+    deterministic_radiation_field!(i, coords, q, mc2, E_ref, 0, ax, ay, (zero_0, zero_0, zero_0),
+                                   (zero_0, zero_0, Ksol + zero_0), s_sol - ps*w*ratio/P)
   end
-  return fx, fy, fs
+  to_light_cone!(i, coords, tilde_m, Ksol)
 end
 
 
-# Radiation fluctuations in the field of the strong beam, as in stochastic_radiation_field!: a
-# Gaussian change of |p| of variance fluct_coeff*|p|^4*F^3 dl, F^3 ~ λ^3 (w3), dl = |p|*dζ/P. Without
-# the solenoid, whose fluctuations are those of the solenoids around this (thin) element (they
-# can't be undone on the way from and to s = 0)
-@makekernel fastgtpsa=true function beam_beam_fluctuations!(i, coords::Coords, backend, fluct_coeff, tilde_m, Ksol, ex, ey, es, bx, by, w3)
-  v = coords.v
-  px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
-  betax = px_k/rel_p
-  betay = py_k/rel_p
-  betas = ps/rel_p
-  fx, fy, fs = transverse_force(ex, ey, es, bx, by, betax, betay, betas)
-  field_2 = fx*fx + fy*fy + fs*fs
-  field_1 = sqrt(field_2)
-  # Unit vector along beta x F (perpendicular to each other)
-  good_field = (field_1 > 0)
-  field_safe = vifelse(good_field, field_1, one(field_1))
-  nx = (betay*fs - betas*fy)/field_safe
-  ny = (betas*fx - betax*fs)/field_safe
-
-  rel_p2 = rel_p*rel_p
-  sigma = sqrt(fluct_coeff*rel_p2*rel_p2*rel_p/P*field_2*field_1*w3)
-  T = float_type(typeof(sigma))
-  # (T folded at compile time: no Float64 on GPUs)
-  sigma_theta = sqrt(T(13)/T(55))*tilde_m/E
-  dp, theta = gaussian_random(backend, sigma, sigma_theta)
-  s, c = sincos(theta)
-  dpx = dp*(c*betax + s*nx)
-  dpy = dp*(c*betay + s*ny)
-
-  # |p| changes by dp, and with it E and ps
-  dp2 = dp*(2*rel_p + dp)
-  dps2 = dp2 - dpx*(2*px_k + dpx) - dpy*(2*py_k + dpy)
-  E2 = E*E + dp2
-  ps2 = ps*ps + dps2
-  good_momenta = (ps2 > 0) & (rel_p + dp > 0)
-  alive_at_start = alive
-  coords.state[i] = vifelse(!good_momenta & alive_at_start, STATE_LOST, coords.state[i])
-  alive = (coords.state[i] == STATE_ALIVE)
-  one_1 = one(ps2)
-  dE = dp2/(sqrt(vifelse(good_momenta, E2, one_1)) + E)
-  dps = dps2/(sqrt(vifelse(good_momenta, ps2, one_1)) + ps)
-  new_px = v[i,PXI] + dpx
-  new_py = v[i,PYI] + dpy
-  new_pz = v[i,PZI] + (dE + dps)/2
-  v[i,PXI] = vifelse(alive, new_px, v[i,PXI])
-  v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
-  v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
-end
-
-
-# Radiation damping in the solenoid alone, of a kick (dpx, dpy, dP) at s. The solenoids around this
-# (thin) element damp the particle along its paths without the strong beam, incoming to s = 0 and
-# outgoing from there, and the transverse kinetic momentum π is constant between the kicks. So the
-# rest, ∫rad_coeff*Ksol^2*π^2 ds/ps along the actual path minus that along these two, is (by parts)
-# the sum over the kicks of -s times the change of the integrand
-@inline function solenoid_damping(i, coords::Coords, rad_coeff, tilde_m, Ksol, dpx, dpy, dP, s)
-  isnothing(Ksol) && return zero(s)
-  px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
-  @FastGTPSA begin
-    # (the change in a form without cancellation)
-    dpt2 = dpx*(2*px_k + dpx) + dpy*(2*py_k + dpy)
-    P_new = P + dP
-    ps_new = P_new - (pt2 + dpt2 + tilde_m*tilde_m)/(4*P_new)
-    K = -rad_coeff*Ksol*Ksol*s*(dpt2 - pt2*(ps_new - ps)/ps)/ps_new
-  end
-  return K
+# Radiation fluctuations in the field of the strong beam, w3 the integral of λ^3. Without the
+# solenoid, whose fluctuations are those of the solenoids around this (thin) element (they can't be
+# undone on the way from and to s = 0)
+@makekernel fastgtpsa=true function beam_beam_fluctuations!(i, coords::Coords, photon_params, tilde_m, Ksol, ex, ey, es, bx, by, w3)
+  backend, q, mc2, E_ref = photon_params
+  c = c_light(eltype(coords.v))
+  ax, ay, ps, P = from_light_cone!(i, coords, tilde_m, Ksol)
+  stochastic_radiation_field!(i, coords, backend, q, mc2, E_ref, 0, ax, ay, (c*ex, c*ey, c*es),
+                              (bx, by, zero(bx)), ps*w3/P)
+  to_light_cone!(i, coords, tilde_m, Ksol)
 end

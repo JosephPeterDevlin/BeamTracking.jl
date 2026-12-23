@@ -40,26 +40,17 @@
   # The potential of the strong beam over p_over_q_ref*c
   coeff = bbp.n_particles_strong*chargeof(bbp.species_strong)/(4*pi*EPS_0*C_LIGHT)/p_over_q_ref
 
-  # Radiation coefficients of deterministic_radiation_field! and stochastic_radiation_field!, in
-  # Float64
   q = chargeof(bunch.species)
-  gamma_0 = 1/tilde_m/beta_0
-  if ele.universalparams.rad_damping
-    rad_coeff = 2/3/(4*pi*EPS_0)*(q*q)/mc2*(gamma_0*gamma_0*gamma_0)
-  else
-    rad_coeff = nothing
-  end
+  E_ref = mc2/tilde_m/beta_0
+  radiation_params = ele.universalparams.rad_damping ? (q, mc2, E_ref) : nothing
   if isprimitivetype(eltype(bunch.coords.v)) && ele.universalparams.rad_fluctuations
-    backend = get_backend(bunch.coords.v)
-    fluct_coeff = 55/(24*sqrt(3))/(4*pi*EPS_0)*H_BAR*C_LIGHT*(q*q)/(mc2*mc2)*
-                  (gamma_0*gamma_0*gamma_0*gamma_0*gamma_0)
+    photon_params = (get_backend(bunch.coords.v), q, mc2, E_ref)
   else
-    backend = nothing
-    fluct_coeff = nothing
+    photon_params = nothing
   end
 
   nodes = BeamTracking.beam_beam_nodes(Val{tm.order}(), Val{tm.n_steps}())
-  params = (rad_coeff, backend, fluct_coeff, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, bbp.sigma_z_strong, nodes...)
+  params = (radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, bbp.sigma_z_strong, nodes...)
   return push(kc, make_kernel_call(BeamTracking.beam_beam!, params))
 end
 
