@@ -527,6 +527,12 @@ Forms (file: function; why; how a change shows):
     kicks). ~1e-12 in a real machine (45.6 GeV, 2 T). Damping in the drifts themselves (damp, rotate,
     damp) was tried: order 2 made the spin worse, order 4 resolved all of it but takes five steps per
     drift (maintainer: not elegant).
+  - Nodes (`beam_beam_nodes`): u = erf(√(2/c) ζ), c = order + 1 (the paper). The global error ~ ∫λ (dζ/du)^p dζ
+    is finite for c > p only: below, the order drops to ~c (measured: order 4, slopes 2.5, 3.4, 3.7, 4.0
+    for c = 2.5, 3.55, 4, 5). With few steps a smaller c is better (orders 8, 10: ~5x for c = 0.71(p+1)),
+    with a large crossing angle much smaller (FCC-ee Z). The kicks are at the centroid of λ in the
+    substep instead of its center in u (the paper): error at order 4, 10 steps 1.2-2.1x smaller for
+    8 machines, the same for FCC-ee Z; at 20 steps up to 3x larger for some (errors < 1e-6 sigma).
   - Fluctuations (`beam_beam_fluctuations!`): the Gaussian model of `stochastic_radiation_field!`, field of
     the strong beam alone (the solenoid's can't be undone on the way from and to s = 0, cross terms
     neglected). One kick per step at its middle node, with ∫λ³ of the whole step: substeps of orders

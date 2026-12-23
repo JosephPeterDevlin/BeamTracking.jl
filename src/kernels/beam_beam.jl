@@ -24,8 +24,8 @@
     beam_beam_nodes(Val(order), Val(n_steps)) -> (zeta, w, w2, w3)
 
 The kicks of the integration through a Gaussian strong beam of rms length 1: the position `zeta`
-of each kick, and the integrals of the density λ(-2ζ) (`w`) and of its square (`w2`) over the
-substep, and of its cube over the whole step at the middle kick of the step, 0 at the others (`w3`,
+of each kick, the centroid of the density λ(-2ζ) in its substep, and the integrals of λ(-2ζ) (`w`)
+and of its square (`w2`) over the substep, and of its cube over the whole step at the middle kick of the step, 0 at the others (`w3`,
 for the variance of the radiation: substeps of the higher orders are negative). The steps are uniform in u = erf(√(2/(order + 1))*ζ) in (-1, 1) (eq. 18), which takes ζ
 from -∞ to ∞. Requires a scheme with all its substeps inside the step.
 """
@@ -48,8 +48,10 @@ from -∞ to ∞. Requires a scheme with all its substeps inside the step.
     f_1 = (step - 1 + sum(big, ws[1:j-1]; init=big(0.0)))/n_steps
     f_2 = j == length(ws) ? big(step)/n_steps : (step - 1 + sum(big, ws[1:j]))/n_steps
     xi_1, xi_2 = xi(f_1), xi(f_2)
-    push!(zeta, sqrt((order + 1)/2)*xi((f_1 + f_2)/2))
     push!(w, SpecialFunctions.erf(sqrt(order + 1)*xi_1, sqrt(order + 1)*xi_2)/4) # (eq. 16)
+    # ∫ζ*λ(-2ζ)dζ/w: exact for a force that is linear in ζ, unlike the center of the substep in u.
+    # The same for the substep backward, so the map of a substep stays symmetric (of even order)
+    push!(zeta, (exp(-(order + 1)*big(xi_1)^2) - exp(-(order + 1)*big(xi_2)^2))/(4*sqrt(2*big(pi))*w[end]))
     push!(w2, SpecialFunctions.erf(sqrt(2*(order + 1))*xi_1, sqrt(2*(order + 1))*xi_2)/(8*sqrt(pi)))
     if 2*j - 1 == length(ws)
       # (the ends of the step)

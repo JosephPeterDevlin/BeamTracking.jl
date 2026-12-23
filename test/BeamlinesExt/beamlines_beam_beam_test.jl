@@ -190,6 +190,28 @@ using LinearAlgebra: eigen
     @test !isapprox(v, reference(v0[2,:], strong_rad; species=electron, E=100e9, rad=true)[1], atol=1e-4)
   end
 
+  @testset "Nodes" begin
+    # Each kick is the charge of its substep at its centroid, by quadrature of λ(-2ζ) between the
+    # ends of the substeps, which follow from the sum of the charges
+    lambda(z) = exp(-2z^2)/sqrt(2pi)
+    simpson(f, a, b; n=2000) = (h = (b - a)/n; h/3*sum((k in (0, n) ? 1 : isodd(k) ? 4 : 2)*f(a + k*h) for k in 0:n))
+    for order in (2, 4, 6, 8, 10), n_steps in (1, 2, 5)
+      zeta, w, = BeamTracking.beam_beam_nodes(Val(order), Val(n_steps))
+      @test sum(w) ≈ 1/2 rtol=1e-14
+      @test zeta ≈ -reverse(zeta) atol=1e-13
+      charge = cumsum(w)
+      for k in 2:length(w)-1
+        # (precise ends only where there is charge on both sides)
+        all(q -> 1e-3 < q < 0.499, (charge[k-1], charge[k])) || continue
+        a, b = map(q -> -BeamTracking.SpecialFunctions.erfcinv(4q)/sqrt(2), (charge[k-1], charge[k]))
+        @test zeta[k] ≈ simpson(z -> z*lambda(z), a, b)/simpson(lambda, a, b) atol=1e-10
+      end
+    end
+    # Half of the beam in each of two steps: the mean of half a Gaussian
+    @test BeamTracking.beam_beam_nodes(Val(2), Val(2))[1] ≈ [-1, 1]/sqrt(2pi) rtol=1e-14
+    @test BeamTracking.beam_beam_nodes(Val(2), Val(1))[1] == [0.0]
+  end
+
   @testset "Order of convergence, no strong beam" begin
     ref = track_bb(v0, BeamBeam(; tracking_method=BeamBeamKick(order=10, n_steps=20), Ksol=0.8, strong...); spin=true)
     for (order, n) in ((2, 40), (4, 16), (6, 8), (8, 6))
