@@ -22,6 +22,7 @@ function universal!(
   emultipoleparams,
   emfieldparams,
   ibsparams,
+  srwakeparams,
   ref,
   ::Val{ramp_particle_energy_without_rf}, 
   ::Val{ramp_update_each_particle},
@@ -127,6 +128,7 @@ function universal!(
   bunch.s = oftype(bunch.s, bunch.s + L)
   bunch.step = bunch.step + universalparams.n_steps
   kc = KernelChain(Val{10}(), refstate, batch_start)
+  kc = @inline(sr_wake(kc, bunch, srwakeparams, 1))
 
   # Ramping
   if p_over_q_ref isa TimeDependentParam

@@ -507,6 +507,35 @@ Forms (file: function; why; how a change shows):
   (coalesced); the CPU kernels are compute bound, so the SIMD gather does not show. Kept: 
   batches shorter than the bunch stay usable.
 
+- **Short-range wakes** (`sr_wake.jl`, Dec 24 2026; longitudinal monopole only, `SRWakeParams` of
+  Beamlines). TRANFT's algorithm: linear deposit on a time grid, convolution with the smoothed wake
+  by FFT, linear interpolation.
+  - Convention: `sr_wake_z(t)` in V/C of the whole element, t > 0 behind the source, positive =
+    energy loss; `weight` is the number of real particles per macroparticle.
+    V = -Σ q_k Ŵ(t - t_k) changes the energy by q*V at constant time: Δp = q*V/(β*c) to first order.
+    (Eq. 1.10 of the note `Wakefields.pdf` has β*q*V/(p0*c): a factor β² too small, 0.13 at
+    β = 0.36. TRANFT changes γ by q*V/(m*c²), as here.) Negative control: with β, 32 checks fail.
+  - The wake on the grid is the mean over each cell, by a point in each half (at dt/8 in the cell of
+    t = 0, exact for 1/sqrt(t): error of that wake 0.5% at dt = sigma/5, with dt/4 7.5%). It is
+    never evaluated at t = 0, and the particle itself sees half of a causal wake's jump; with W(0+)
+    there instead 20 checks fail. Against the sum over all pairs with the exact smoothed wake
+    (exponential): second order in dt, below 1% at dt = sigma/5. TRANFT's longitudinal resistive
+    wall wake (its Eq. 36, d/dt of 1/sqrt(t)) is not a function: not supported unless smoothed
+    beforehand (it would need the integrated wake as input).
+  - The grid covers the live particles at each call, padded by a cell because the times may round
+    differently in the kernel. The spectrum of the wake is kept with the `SRWake` while the padded
+    length is the same (so only between the turns of prepared chains).
+  - One kick at the entrance of each slice, as IBS, with 1/n_slices of the wake, before the
+    reference momentum shift. Also in SaganCavity (before the cavity). None for TPS and Dual
+    coordinates. No effect on spin. Error for a batched reference energy.
+  - The `SRWake` in the kernel's arguments is replaced by the field just before the launch by
+    `process_arg(::SRWake, bunch, threaded)`, plain and prepared alike: a `PreParameter` only gets
+    the Bunch, not `use_cpu_multithreading`.
+  - Density on the CPU: chunks of particles, each with its own density, whose length does not depend
+    on the number of threads, so threads = serial bitwise. On GPUs: atomics on up to 64 copies of
+    the density (with one, threads wait for the ~100 points: Metal 44 -> 0.93 ms for 1e6 particles).
+    The FFT is on the host (~20 µs). M4, 1e6 particles, 160 points: density 2.3 ms (4 threads
+    0.81), kick 6.3 (1.7); on Metal 2.2 for everything.
 
 ### Kernel chains and prepared tracking
 
@@ -586,8 +615,8 @@ Forms (file: function; why; how a change shows):
     `use_cpu_multithreading`). The isbits guard in `launch!` is a compile-time constant: the 96
     `launch!`/`run!` instances compiled by ESR tracking (Float64, Float32) have the same
     instruction mix with and without it (lts; 1.13 up to one `orr` of an address, noise).
-  - IBS is the only dependence between particles across chains (statistics of the whole Bunch):
-    with an IBS chain (`PreKernelChain.ibs`, set by its inner constructor; a chain built at the
+  - IBS and wakes are the only dependences between particles across chains (the whole Bunch):
+    with such a chain (`PreKernelChain.collective`, set by its inner constructor; a chain built at the
     call is assumed to have one) and several chunks each launch is threaded instead, as before.
     One chunk (`n_chunks = 1`, or N ≤ M, also with IBS): serial launches.
   - Bitwise equal to one serial call per turn: the kernels see global particle indices

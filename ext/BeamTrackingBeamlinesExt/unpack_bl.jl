@@ -102,6 +102,7 @@ function _track!(
   emultipoleparams = nothing
   emfieldparams = nothing
   ibsparams = nothing
+  srwakeparams = nothing
   ignoreparams = nothing
   pdict = getfield(ele, :pdict)
   while true
@@ -112,7 +113,8 @@ function _track!(
                      BMultipoleParams=>bmultipoleparams, PatchParams=>patchparams, ApertureParams=>apertureparams, 
                      MapParams=>mapparams, RFParams=>rfparams, BeamlineParams=>beamlineparams, 
                      FourPotentialParams=>fourpotentialparams, EMultipoleParams=>emultipoleparams, 
-                     EMFieldParams=>emfieldparams, IBSParams=>ibsparams, IgnoreParams=>ignoreparams)
+                     EMFieldParams=>emfieldparams, IBSParams=>ibsparams, SRWakeParams=>srwakeparams,
+                     IgnoreParams=>ignoreparams)
         isnothing(p) && nameof(G) in (protect::Beamlines.ProtectParams).protected_properties && error(lazy"Cannot get $G: parameter group is protected by ProtectParams. This can be unsafely-overridden using `unsafe_getparams`")
       end
     end
@@ -143,6 +145,8 @@ function _track!(
         emfieldparams = isnothing(emfieldparams) ? p : emfieldparams
       elseif T === IBSParams
         ibsparams = isnothing(ibsparams) ? p : ibsparams
+      elseif T === SRWakeParams
+        srwakeparams = isnothing(srwakeparams) ? p : srwakeparams
       elseif T === IgnoreParams
         ignoreparams = isnothing(ignoreparams) ? p : ignoreparams
       end
@@ -168,6 +172,7 @@ function _track!(
   emultipoleparams = (EMultipoleParams in ig || isnothing(emultipoleparams)) ? nothing : deval(emultipoleparams, context)
   emfieldparams = (EMFieldParams in ig || isnothing(emfieldparams)) ? nothing : deval(emfieldparams, context)
   ibsparams = (IBSParams in ig || isnothing(ibsparams)) ? nothing : deval(ibsparams, context)
+  srwakeparams = (SRWakeParams in ig || isnothing(srwakeparams)) ? nothing : deval(srwakeparams, context)
   # Same as ele.tracking_method, without another lookup through the parent element
   tm = isnothing(universalparams) ? nothing : universalparams.tracking_method
   !isnothing(tm) || error(lazy"LatElement $(ele.name) has no tracking_method set")
@@ -185,6 +190,7 @@ function _track!(
   emultipoleparams = isactive(emultipoleparams) ? emultipoleparams : nothing
   emfieldparams = isactive(emfieldparams) ? emfieldparams : nothing
   ibsparams = isactive(ibsparams) ? ibsparams : nothing
+  srwakeparams = isactive(srwakeparams) ? srwakeparams : nothing
 
   if scalar_params
     universalparams = scalarize(universalparams)
@@ -200,6 +206,7 @@ function _track!(
     emultipoleparams = scalarize(emultipoleparams)
     emfieldparams = scalarize(emfieldparams)
     ibsparams = scalarize(ibsparams)
+    srwakeparams = scalarize(srwakeparams)
     ref = TrackReference(ref.species_ref, scalarize(ref.p_over_q_ref), ref.field_scale)
   end
 
@@ -230,7 +237,7 @@ function _track!(
             edge_case(bmultipoleparams, universalparams.L)
     @noinline universal!(bunch, tm, ele, _SliceUniversalParams(universalparams, k), fringe_in, fringe_out, ecase, nrm, alignmentparams, bendparams, bmultipoleparams,
                          patchparams, apertureparams, rfparams, beamlineparams, mapparams, fourpotentialparams, emultipoleparams,
-                         emfieldparams, ibsparams, ref, ramp_particle_energy_without_rf, ramp_update_each_particle,
+                         emfieldparams, ibsparams, srwakeparams, ref, ramp_particle_energy_without_rf, ramp_update_each_particle,
                          shift_time, batch_start, sink; kwargs...)
   end
 end
@@ -257,6 +264,7 @@ function universal!(
   emultipoleparams,
   emfieldparams,
   ibsparams,
+  srwakeparams,
   ref,
   ::Val{ramp_particle_energy_without_rf}, 
   ::Val{ramp_update_each_particle},
@@ -342,16 +350,17 @@ function universal!(
   bunch.s = oftype(bunch.s, bunch.s + L_slice)
   bunch.step = bunch.step + universalparams.n_steps
 
-  # Current KernelChain length is 13 because we have up to
-  # 2 aperture, 2 alignment, 2 edges, 1 body kernel, 1 IBS kernel,
+  # Current KernelChain length is 14 because we have up to
+  # 2 aperture, 2 alignment, 2 edges, 1 body kernel, 1 IBS kernel, 1 wake kernel,
   # 2 kernels to update the particles' reference energy,
   # 2 for coordinate conversion with implicit,
   # and 1 to update the particles' reference time
-  kc = KernelChain(Val{13}(), refstate, batch_start)
+  kc = KernelChain(Val{14}(), refstate, batch_start)
   
   if ibs
     kc = @inline(ibs_kick(kc, bunch, ibsparams, bendparams, L_slice, preparing))
   end
+  kc = @inline(sr_wake(kc, bunch, srwakeparams, universalparams.n_slices))
 
   # When preparing, the reference momentum of the Bunch at the element is only known at the call:
   # with a time dependent reference energy it is that after the previous element, and a Bunch

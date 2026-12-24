@@ -98,8 +98,8 @@ BeamTracking.num_lower(::Type, a::PreParameter) = (let ga = a.g; PreParameter(b 
 
 # kc is the KernelChain, or a PreParameter whose value is the PreKernelChain (a chain built at the
 # call, see universal!). After the launch, bunch.t_ref increases by dt, bunch.p_over_q_ref is
-# p_over_q_ref_exit, and the position of the Bunch is s_exit and step_exit. ibs: the chain has an
-# IBS kick, which reads the statistics of the whole Bunch (decided once here, so that track! only
+# p_over_q_ref_exit, and the position of the Bunch is s_exit and step_exit. collective: the chain
+# has an IBS or a wake kick, which reads the whole Bunch (decided once here, so that track! only
 # reads a flag per chain)
 struct PreKernelChain{K,D,P,S}
   kc::K
@@ -107,14 +107,16 @@ struct PreKernelChain{K,D,P,S}
   p_over_q_ref_exit::P
   s_exit::S
   step_exit::Int
-  ibs::Bool
+  collective::Bool
   PreKernelChain(kc::K, dt::D, p_over_q_ref_exit::P, s_exit::S,
                  step_exit::Integer) where {K,D,P,S} =
-    new{K,D,P,S}(kc, dt, p_over_q_ref_exit, s_exit, step_exit, _has_ibs(kc))
+    new{K,D,P,S}(kc, dt, p_over_q_ref_exit, s_exit, step_exit, _is_collective(kc))
 end
 # (a chain built at the call: not known, so assumed)
-_has_ibs(kc::KernelChain) = any(c -> c.kernel === BeamTracking.ibs_damping_and_diffusion!, kc.chain)
-_has_ibs(kc) = true
+_is_collective(kc::KernelChain) =
+  any(c -> c.kernel === BeamTracking.ibs_damping_and_diffusion! ||
+           c.kernel === BeamTracking.sr_wake_kick!, kc.chain)
+_is_collective(kc) = true
 
 # (see _concrete_args above)
 _concrete_args(pc::PreKernelChain) = _has_abstract_array(typeof(pc.kc)) ?
@@ -128,9 +130,13 @@ process_field(a, bunch) = has_preparameter(typeof(a)) ? batch_lower(process_prep
 process_arg(a, bunch) = has_preparameter(typeof(a)) ?
   num_lower(eltype(bunch.coords.v), time_lower(batch_lower(process_preparameter(a, bunch)))) : a
 
-function process_preparameters(kc::KernelChain, bunch)
+# threaded: use_cpu_multithreading, for what is computed from the whole Bunch (a wake, see
+# general_bl.jl)
+process_arg(a, bunch, threaded) = process_arg(a, bunch)
+
+function process_preparameters(kc::KernelChain, bunch, threaded=false)
   T = BeamTracking.coordstype(kc.ref)
-  call(c) = BeamTracking.KernelCall(c.kernel, map(a -> process_arg(a, bunch), c.args))
+  call(c) = BeamTracking.KernelCall(c.kernel, map(a -> process_arg(a, bunch, threaded), c.args))
   r = kc.ref
   fields = (r.t_enter, r.beta_gamma_enter, r.t_exit, r.beta_gamma_exit, r.L, r.g, r.ds_step, r.s0, r.s_enter)
   ref = RefState{T}(map(a -> process_field(a, bunch), fields)..., r.step0, r.n_steps)
@@ -139,9 +145,10 @@ function process_preparameters(kc::KernelChain, bunch)
 end
 
 # universal! launches its chain with this when tracking (one dynamic call per element)
-function run_chain!(bunch::Bunch, kc::KernelChain; kwargs...)
+function run_chain!(bunch::Bunch, kc::KernelChain; use_cpu_multithreading::Bool=false, kwargs...)
   # noinline necessary here for small binaries and faster execution
-  @noinline launch!(bunch.coords, process_preparameters(kc, bunch); kwargs...)
+  @noinline launch!(bunch.coords, process_preparameters(kc, bunch, use_cpu_multithreading);
+                    use_cpu_multithreading, kwargs...)
   return nothing
 end
 
@@ -153,7 +160,7 @@ end
 # Bunch is set by track! after the last chain. particles: the range of particles launched (all if
 # not given)
 function run!(bunch::Bunch, p::PreKernelChain, opts::Base.RefValue, particles...)
-  kc = process_preparameters(p.kc, bunch)
+  kc = process_preparameters(p.kc, bunch, opts[] isa BeamTracking.LaunchOptions{<:Any,<:Any,true})
   dt = process_preparameter(p.dt, bunch)
   p_over_q_ref_exit = process_preparameter(p.p_over_q_ref_exit, bunch)
   # noinline necessary here for small binaries and faster execution
@@ -212,9 +219,9 @@ end
 # own copy of the Bunch and serial launches. The copies share the coordinates except the state: each
 # has its own, copied back at the end, in which only its rows (particles) are current (before_turn
 # must read and write the state of b, not of bunch). A single chunk is tracked serially. With IBS
-# (the statistics of the whole Bunch before each kick) and several chunks each launch is threaded
-# instead. TPS coordinates are tracked serially (only isbits coordinates are chunked): GTPSA before
-# v2 is not thread-safe
+# or a wake (computed from the whole Bunch before each kick) and several chunks each launch is
+# threaded instead. TPS coordinates are tracked serially (only isbits coordinates are chunked):
+# GTPSA before v2 is not thread-safe
 function track!(bunch::Bunch, chains::Vector{PreKernelChain}; n_turns::Integer=1,
                 before_turn=nothing, n_chunks::Integer=Threads.nthreads(), kwargs...)
   n_chunks >= 1 || throw(ArgumentError("n_chunks must be at least 1"))
@@ -233,11 +240,11 @@ function track!(bunch::Bunch, chains::Vector{PreKernelChain}; n_turns::Integer=1
   M = isbitstype(T) ? max(1, 128 ÷ sizeof(T)) : 1
   len = M*cld(cld(N, n_chunks), M)
   multithreaded = o isa BeamTracking.LaunchOptions{false,<:Any,true}
-  # In chunks if there are several, the coordinates are isbits and there is no IBS (the flags are
-  # only read then)
-  chunked = multithreaded && isbitstype(T) && len < N && !any(pc -> pc.ibs, chains)
+  # In chunks if there are several, the coordinates are isbits and there is no IBS or wake (the
+  # flags are only read then)
+  chunked = multithreaded && isbitstype(T) && len < N && !any(pc -> pc.collective, chains)
   # (see run!) Multithreaded, the launches are serial in chunks and with one chunk; they are
-  # threaded only with IBS and several chunks (TPS serially, in launch!)
+  # threaded only with IBS or a wake and several chunks (TPS serially, in launch!)
   opts = Ref(multithreaded && (chunked || len >= N) ?
              BeamTracking.LaunchOptions(bunch.coords; kwargs..., use_cpu_multithreading=false) : o)
   if chunked

@@ -11,8 +11,8 @@ them up to date: new facts go into the topic file they belong to.
 BeamTracking.jl contains the tracking kernels and, in `ext/BeamTrackingBeamlinesExt/`, the code that 
 tracks a `Bunch` through a [Beamlines.jl](https://github.com/bmad-sim/Beamlines.jl) `Beamline` or 
 `LatElement`. Both packages are part of [SciBmad](https://github.com/bmad-sim/SciBmad.jl). Most work 
-touches both repositories; their versions are coupled (BeamTracking 0.10.5 needs Beamlines 0.14.2,
-with `HardEdge(cylindrical_dipole)`).
+touches both repositories; their versions are coupled (BeamTracking 0.10.8 needs Beamlines 0.14.4,
+with `SRWakeParams`).
 
 ## Environment
 
@@ -66,7 +66,7 @@ with `HardEdge(cylindrical_dipole)`).
 - `prepared_bl.jl`: kernel chains (see "Kernel chains and prepared tracking"): `PreParameter`, 
   `PreKernelChain`, `process_preparameter(s)`, `run_chain!`, `run!`, `push_chain!`, `prepare`, 
   `track!(bunch, ::Vector{PreKernelChain})`. Not exported.
-- `general_bl.jl`: `ibs_kick`, `alignment(kc, alignmentparams, bendparams, L, s, entering)`, `aperture`. 
+- `general_bl.jl`: `ibs_kick`, `sr_wake`, `alignment(kc, alignmentparams, bendparams, L, s, entering)`, `aperture`. 
   `ibs_kick` computes the bunch statistics and the number of particles from the live particles 
   only (`weights` zero for lost ones; `w`/`w_inv` there are the bend tilt rotations).
 - `symplectic_bl.jl`: `integration_launcher(ker, params, photon_params, tm, universalparams)` 
@@ -101,7 +101,7 @@ with `HardEdge(cylindrical_dipole)`).
      (`num_lower`); `push` lowers kernel arguments itself, and host-side differences (times, 
      energies, `bunch.t_ref`) must not be rounded to e.g. Float32 (the default `t_ref` of a `Bunch`
      is `0.0` for every coordinate type, see `agents/kernels.md`).
-   - Builds `KernelChain(Val{13}(), refstate)` and pushes, in order: IBS, entrance ramp 
+   - Builds `KernelChain(Val{14}(), refstate)` and pushes, in order: IBS, wake, entrance ramp 
      (`reference_momentum_shift!`), entrance aperture/alignment (with the `tilt_ref` roll), the
      entrance magnetic edge, `body`, the exit magnetic edge, exit aperture/alignment, exit ramp
      (per-particle ramp only), `reference_time_shift!` (different species only). The

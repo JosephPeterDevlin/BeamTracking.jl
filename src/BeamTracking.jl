@@ -14,7 +14,8 @@ using GTPSA,
       Statistics,
       LinearAlgebra,
       TPSAInterface,
-      ForwardDiff
+      ForwardDiff,
+      FFTW
 
 using KernelAbstractions
 
@@ -59,6 +60,7 @@ include("kernels/spin.jl")
 include("kernels/transforms.jl")
 include("kernels/integrators.jl")
 include("kernels/ibs_kick.jl")
+include("kernels/sr_wake.jl")
 include("kernels/implicit.jl")
 include("kernels/thin.jl")
 include("kernels/fringe.jl")

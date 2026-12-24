@@ -91,6 +91,30 @@ end
 
 #---------------------------------------------------------------------------------------------------
 
+# The short-range wake of the Bunch, 1/n_slices of that of the element at the entrance of each
+# slice. None for TPS or Dual coordinates (as for IBS). Its field depends on the Bunch at the call: the
+# SRWake in the kernel's arguments is replaced by it just before the launch (process_arg)
+@inline sr_wake(kc, bunch, ::Nothing, n_slices) = kc
+@inline function sr_wake(kc, bunch, srwakeparams, n_slices)
+  isprimitivetype(eltype(bunch.coords.v)) || return kc
+  srwakeparams.sr_wake_dt > 0 ||
+    error("Tracking with a short-range wake needs the spacing of its time grid: set sr_wake_dt > 0")
+  wake = BeamTracking.SRWake(srwakeparams.sr_wake_z, srwakeparams.sr_wake_z_params,
+                             srwakeparams.sr_wake_sigma, srwakeparams.sr_wake_dt, 1/n_slices)
+  return push(kc, make_kernel_call(BeamTracking.sr_wake_kick!, (wake,)))
+end
+
+function process_arg(w::BeamTracking.SRWake, bunch, threaded)
+  bunch.p_over_q_ref isa BatchParam &&
+    error("Short-range wakes are not compatible with a batched reference energy")
+  tilde_m, _, beta_0 = drift_params(bunch.species, bunch.p_over_q_ref)
+  pc = R_to_pc(bunch.species, bunch.p_over_q_ref)
+  return BeamTracking.wake_field(w, getfield(bunch, :coords), chargeof(bunch.species), pc, beta_0,
+                                 tilde_m, threaded)
+end
+
+#---------------------------------------------------------------------------------------------------
+
 # s: position of the face (entrance at s = 0, exit at s = L, or a slice end) within the element
 @inline function alignment(kc, alignmentparams, bendparams, L, s, entering)
   if isnothing(alignmentparams)
