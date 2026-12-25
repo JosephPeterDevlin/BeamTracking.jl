@@ -1,6 +1,6 @@
 # stats: the statistics of the Bunch (one argument, so that prepared tracking computes them once per call)
 @inline function ibs_damping_and_diffusion!(i, coords::Coords, backend, ::Val{damping_on}, ::Val{fluctuations_on}, stats, g, w, w_inv, L) where {damping_on, fluctuations_on}
-  tilde_m, gamma_0, b_coeff, integrals, diffusion_lambdas, diffusion_P, P, sigma_inv, means = stats
+  tilde_m, gamma_0, b_coeff, lambdas, quadrature, P, sigma_inv, means = stats
   @inbounds begin
     if isprimitivetype(eltype(coords.v))
       v = coords.v
@@ -52,14 +52,6 @@
       wy = P[2,1]*kx + P[2,2]*ky + P[2,3]*kz
       wz = P[3,1]*kx + P[3,2]*ky + P[3,3]*kz
 
-      mx = wx*integrals[1]
-      my = wy*integrals[2]
-      mz = wz*integrals[3]
-
-      I_X = P[1,1]*mx + P[2,1]*my + P[3,1]*mz
-      I_Y = P[1,2]*mx + P[2,2]*my + P[3,2]*mz
-      I_Z = P[1,3]*mx + P[2,3]*my + P[3,3]*mz
-
       X_A_X  = sigma_inv[1]*X*X + sigma_inv[12]*Y*Y + sigma_inv[19]*Z*Z
       X_A_X  = X_A_X + 2*(sigma_inv[3]*X*Y + sigma_inv[5]*X*Z  + sigma_inv[14]*Y*Z)
 
@@ -70,58 +62,96 @@
       P_C_P = sigma_inv[7]*PX*PX + sigma_inv[16]*PY*PY + sigma_inv[21]*PZ*PZ
       P_C_P = P_C_P + 2*(sigma_inv[9]*PX*PY + sigma_inv[11]*PX*PZ + sigma_inv[18]*PY*PZ)
 
-      exp_correction = 2*exp(-X_A_X/2 - X_B_P - P_C_P/2)
+      # The momentum relative to its mean at the particle's position is (wx/λ₁, wy/λ₂, wz/λ₃) in 
+      # the eigenframe
+      xi_x = wx/lambdas[1]
+      xi_y = wy/lambdas[2]
+      xi_z = wz/lambdas[3]
+      xi2_x = wx*xi_x
+      xi2_y = wy*xi_y
+      xi2_z = wz*xi_z
 
-      B_X = exp_correction*b_coeff*I_X 
-      B_Y = exp_correction*b_coeff*I_Y
-      B_Z = exp_correction*b_coeff*I_Z
+      # Integrals over s of the damping vector (S_i) and the diffusion tensor (T_i, S_ij)
+      log_rho = -X_A_X/2 - X_B_P - P_C_P/2
+      S_x = S_y = S_z = zero(log_rho)
+      T_x = T_y = T_z = zero(log_rho)
+      S_xy = S_xz = S_yz = zero(log_rho)
+      for n in axes(quadrature, 2)
+        a_x = quadrature[2,n]
+        a_y = quadrature[3,n]
+        a_z = quadrature[4,n]
+        f = quadrature[1,n]*exp(log_rho + (a_x*xi2_x + a_y*xi2_y + a_z*xi2_z)/2)
+        f_x = f*a_x
+        f_y = f*a_y
+        f_z = f*a_z
+        S_x += f_x
+        S_y += f_y
+        S_z += f_z
+        if fluctuations_on
+          T_x += f_x*(1 + a_x*xi2_x)
+          T_y += f_y*(1 + a_y*xi2_y)
+          T_z += f_z*(1 + a_z*xi2_z)
+          S_xy += f_x*a_y
+          S_xz += f_x*a_z
+          S_yz += f_y*a_z
+        end
+      end
 
-      b_x = B_X/gamma_0
-      b_y = B_Y/gamma_0
-      b_z = B_Z
+      if damping_on
+        mx = xi_x*S_x
+        my = xi_y*S_y
+        mz = xi_z*S_z
 
-      new_px = vifelse(damping_on, v[i,PXI] + b_x*dt, v[i,PXI])
-      new_py = vifelse(damping_on, v[i,PYI] + b_y*dt, v[i,PYI])
-      new_pz = vifelse(damping_on, v[i,PZI] + b_z*dt, v[i,PZI])
+        b_x = b_coeff*(P[1,1]*mx + P[2,1]*my + P[3,1]*mz)/gamma_0
+        b_y = b_coeff*(P[1,2]*mx + P[2,2]*my + P[3,2]*mz)/gamma_0
+        b_z = b_coeff*(P[1,3]*mx + P[2,3]*my + P[3,3]*mz)
 
-      v[i,PXI] = vifelse(alive, new_px, v[i,PXI])
-      v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
-      v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+        v[i,PXI] = vifelse(alive, v[i,PXI] + b_x*dt, v[i,PXI])
+        v[i,PYI] = vifelse(alive, v[i,PYI] + b_y*dt, v[i,PYI])
+        v[i,PZI] = vifelse(alive, v[i,PZI] + b_z*dt, v[i,PZI])
+      end
 
-      # Rotate in with P
+      if fluctuations_on
+        # Diffusion tensor in the eigenframe
+        T_x = T_x/lambdas[1]
+        T_y = T_y/lambdas[2]
+        T_z = T_z/lambdas[3]
+        d_xx = T_y + T_z
+        d_yy = T_x + T_z
+        d_zz = T_x + T_y
+        d_xy = -xi_x*xi_y*S_xy
+        d_xz = -xi_x*xi_z*S_xz
+        d_yz = -xi_y*xi_z*S_yz
 
-      new_px = vifelse(fluctuations_on, diffusion_P[1,1]*v[i,PXI] + diffusion_P[1,2]*v[i,PYI] + diffusion_P[1,3]*v[i,PZI], v[i,PXI])
-      new_py = vifelse(fluctuations_on, diffusion_P[2,1]*v[i,PXI] + diffusion_P[2,2]*v[i,PYI] + diffusion_P[2,3]*v[i,PZI], v[i,PYI])
-      new_pz = vifelse(fluctuations_on, diffusion_P[3,1]*v[i,PXI] + diffusion_P[3,2]*v[i,PYI] + diffusion_P[3,3]*v[i,PZI], v[i,PZI])
+        # Its decomposition L*D*L' (all zero where the density underflows)
+        nonzero = d_xx > zero(d_xx)
+        inv_d = 1/vifelse(nonzero, d_xx, one(d_xx))
+        l_yx = d_xy*inv_d
+        l_zx = d_xz*inv_d
+        d_yy = d_yy - l_yx*d_xy
+        d_yz = d_yz - l_yx*d_xz
+        nonzero = d_yy > zero(d_yy)
+        d_yy = vifelse(nonzero, d_yy, zero(d_yy))
+        l_zy = d_yz/vifelse(nonzero, d_yy, one(d_yy))
+        d_zz = d_zz - l_zx*d_xz - l_zy*d_yz
+        d_zz = vifelse(d_zz > zero(d_zz), d_zz, zero(d_zz))
 
-      v[i,PXI] = vifelse(alive, new_px, v[i,PXI])
-      v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
-      v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+        dt_d = vifelse(alive, -b_coeff*dt/2, zero(dt))
+        rand_x, rand_y = gaussian_random(backend, sqrt(d_xx*dt_d), sqrt(d_yy*dt_d))
+        rand_z, _      = gaussian_random(backend, sqrt(d_zz*dt_d), zero(d_zz))
+        rand_z = rand_z + l_zx*rand_x + l_zy*rand_y
+        rand_y = rand_y + l_yx*rand_x
 
-      sigma_x = sqrt(exp_correction*diffusion_lambdas[1]*dt)
-      sigma_y = sqrt(exp_correction*diffusion_lambdas[2]*dt)
-      sigma_z = sqrt(exp_correction*diffusion_lambdas[3]*dt)
+        # Rotate out with P'
+        sqrt_gamma_0 = sqrt(gamma_0)
+        rand_px = (P[1,1]*rand_x + P[2,1]*rand_y + P[3,1]*rand_z)/sqrt_gamma_0
+        rand_py = (P[1,2]*rand_x + P[2,2]*rand_y + P[3,2]*rand_z)/sqrt_gamma_0
+        rand_pz = (P[1,3]*rand_x + P[2,3]*rand_y + P[3,3]*rand_z)*sqrt_gamma_0
 
-      rand_px, rand_py = gaussian_random(backend, sigma_x, sigma_y)
-      rand_pz, _       = gaussian_random(backend, sigma_z, zero(sigma_z))
-
-      new_px = vifelse(fluctuations_on, v[i,PXI] + rand_px, v[i,PXI])
-      new_py = vifelse(fluctuations_on, v[i,PYI] + rand_py, v[i,PYI])
-      new_pz = vifelse(fluctuations_on, v[i,PZI] + rand_pz, v[i,PZI])
-
-      v[i,PXI] = vifelse(alive, new_px, v[i,PXI])
-      v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
-      v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
-
-      # Rotate out with P'
-
-      new_px = vifelse(fluctuations_on, diffusion_P[1,1]*v[i,PXI] + diffusion_P[2,1]*v[i,PYI] + diffusion_P[3,1]*v[i,PZI], v[i,PXI])
-      new_py = vifelse(fluctuations_on, diffusion_P[1,2]*v[i,PXI] + diffusion_P[2,2]*v[i,PYI] + diffusion_P[3,2]*v[i,PZI], v[i,PYI])
-      new_pz = vifelse(fluctuations_on, diffusion_P[1,3]*v[i,PXI] + diffusion_P[2,3]*v[i,PYI] + diffusion_P[3,3]*v[i,PZI], v[i,PZI])
-
-      v[i,PXI] = vifelse(alive, new_px, v[i,PXI])
-      v[i,PYI] = vifelse(alive, new_py, v[i,PYI])
-      v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+        v[i,PXI] = vifelse(alive, v[i,PXI] + rand_px, v[i,PXI])
+        v[i,PYI] = vifelse(alive, v[i,PYI] + rand_py, v[i,PYI])
+        v[i,PZI] = vifelse(alive, v[i,PZI] + rand_pz, v[i,PZI])
+      end
     end
   end
   return nothing

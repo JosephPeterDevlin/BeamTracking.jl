@@ -531,6 +531,18 @@ Forms (file: function; why; how a change shows):
   batches shorter than the bunch stay usable.
 
 
+- **IBS by quadrature** (Dec 24 2026): `ibs_damping_and_diffusion!` evaluates the damping vector and
+  diffusion tensor of a Gaussian beam at each particle (Devlin and Hoffstaetter, Eq. 28, with one
+  Coulomb logarithm, zeta = 0) with the 24 nodes of `ibs_quadrature`, built once per kick on the
+  host; the diffusion tensor differs per particle, so its LDL' decomposition is in the kernel.
+  Against the 3D integrals (Eq. 25, adaptive cubature): 1e-8 for equal c_k, 1e-7 (1 sigma) to 7e-5
+  (4 sigma) for c_1/c_3 = 1e6. Before, the kernel used the values at zero momentum times
+  `2*exp(-Q/2)`: the same (exact) growth rates of the second moments, but coefficients at the
+  particle wrong by order 1. The substitution must stay regular in sqrt(s) at 0 and in 1/sqrt(s)
+  at infinity: a midpoint rule in a periodic (elliptic) substitution converges only as 1/N^2, as
+  the integrand is odd at infinity. `T` in `ibs_quadrature` must be a static parameter
+  (`typeof(λ1)` captured by the closure: 44 us instead of 0.6).
+
 ### Kernel chains and prepared tracking
 
 - `universal!` builds the chain of an element (slice) and passes it to `sink`: the Bunch tracked 

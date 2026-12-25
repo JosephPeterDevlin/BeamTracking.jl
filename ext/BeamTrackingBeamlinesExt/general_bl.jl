@@ -61,24 +61,10 @@ function ibs_stats(bunch, L, ::Val{prepared}) where {prepared}
          sigma_inv[6,2]*gamma_0 sigma_inv[6,4]*gamma_0 sigma_inv[6,6]*gamsqr_0]
   lambdas, vectors = eigen(Symmetric(C))
   P = vectors'
-  integrals = ibs_integrals(lambdas...)
+  quadrature = ibs_quadrature(lambdas...)
 
   log_minus_b_coeff = log_N + 2*log_k + log(L_C/pi^2) - log_m - 3*log_p0 - logdet(sigma)/2
   b_coeff = -exp(log_minus_b_coeff)
-  d_coeff = -b_coeff/2
-
-  d_xx = d_coeff/gamma_0*((1-P[1,1]^2)*integrals[1] + (1-P[2,1]^2)*integrals[2] + (1-P[3,1]^2)*integrals[3])
-  d_xy = d_coeff/gamma_0*(-P[1,1]*P[1,2]*integrals[1] - P[2,1]*P[2,2]*integrals[2] - P[3,1]*P[3,2]*integrals[3])
-  d_xz = d_coeff*(-P[1,1]*P[1,3]*integrals[1] - P[2,1]*P[2,3]*integrals[2] - P[3,1]*P[3,3]*integrals[3])
-  d_yy = d_coeff/gamma_0*((1-P[1,2]^2)*integrals[1] + (1-P[2,2]^2)*integrals[2] + (1-P[3,2]^2)*integrals[3])
-  d_yz = d_coeff*(-P[1,2]*P[1,3]*integrals[1] - P[2,2]*P[2,3]*integrals[2] - P[3,2]*P[3,3]*integrals[3])
-  d_zz = d_coeff*gamma_0*((1-P[1,3]^2)*integrals[1] + (1-P[2,3]^2)*integrals[2] + (1-P[3,3]^2)*integrals[3])
-
-  diffusion_mat = SA[d_xx d_xy d_xz;
-                     d_xy d_yy d_yz;
-                     d_xz d_yz d_zz]
-  diffusion_lambdas, diffusion_vectors = eigen(Symmetric(diffusion_mat))
-  diffusion_P = diffusion_vectors'
 
   sigma_inv_t = (sigma_inv[1,1], sigma_inv[1,2], sigma_inv[1,3], sigma_inv[1,4], sigma_inv[1,5], sigma_inv[1,6],
                                  sigma_inv[2,2], sigma_inv[2,3], sigma_inv[2,4], sigma_inv[2,5], sigma_inv[2,6],
@@ -86,7 +72,7 @@ function ibs_stats(bunch, L, ::Val{prepared}) where {prepared}
                                                                  sigma_inv[4,4], sigma_inv[4,5], sigma_inv[4,6],
                                                                                  sigma_inv[5,5], sigma_inv[5,6],
                                                                                                  sigma_inv[6,6])
-  return (tilde_m, gamma_0, b_coeff, integrals, diffusion_lambdas, diffusion_P, P, sigma_inv_t, means)
+  return (tilde_m, gamma_0, b_coeff, lambdas, quadrature, P, sigma_inv_t, means)
 end
 
 #---------------------------------------------------------------------------------------------------
