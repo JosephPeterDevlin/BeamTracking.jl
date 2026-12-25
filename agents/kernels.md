@@ -533,10 +533,14 @@ Forms (file: function; why; how a change shows):
 
 - **IBS by quadrature** (Dec 24 2026): `ibs_damping_and_diffusion!` evaluates the damping vector and
   diffusion tensor of a Gaussian beam at each particle (Devlin and Hoffstaetter, Eq. 28, with one
-  Coulomb logarithm, zeta = 0) with the 24 nodes of `ibs_quadrature`, built once per kick on the
+  Coulomb logarithm, zeta = 0) with the 16 nodes of `ibs_quadrature`, built once per kick on the
   host; the diffusion tensor differs per particle, so its LDL' decomposition is in the kernel.
-  Against the 3D integrals (Eq. 25, adaptive cubature): 1e-8 for equal c_k, 1e-7 (1 sigma) to 7e-5
-  (4 sigma) for c_1/c_3 = 1e6. Before, the kernel used the values at zero momentum times
+  The formula agrees with the 3D integrals (Eq. 25, adaptive cubature). Error of 16 nodes for
+  c_1/c_3 = 1e4 / 1e8: median particle 2e-5 / 8e-4, worst of 400 1.4e-3 / 1.5e-2, growth rates
+  4e-6 / 3e-4, far below the uncertainty of the Coulomb logarithm (5-10%). 12 nodes: 6e-4 / 6e-3,
+  1.2e-2 / 0.12, 3e-4 / 3e-3 and 14% faster kicks; 24 nodes: 3e-8 / 7e-6, 1e-5 / 1e-3 and 28%
+  slower (1e5 particles, damping and diffusion).
+  Before, the kernel used the values at zero momentum times
   `2*exp(-Q/2)`: the same (exact) growth rates of the second moments, but coefficients at the
   particle wrong by order 1. The substitution must stay regular in sqrt(s) at 0 and in 1/sqrt(s)
   at infinity: a midpoint rule in a periodic (elliptic) substitution converges only as 1/N^2, as

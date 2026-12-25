@@ -56,7 +56,7 @@ using LinearAlgebra, Random
   for T in (Float64, Float32)
     # 9 particles: SIMD vectors and single particles
     dp, eps_dt = ibs_kicks(T, 9, 1e9, true, false)
-    @test all(i -> isapprox(dp[i,:]/eps_dt, -P'*J, rtol=(T == Float64 ? 1e-7 : 1e-5)), 1:9)
+    @test all(i -> isapprox(dp[i,:]/eps_dt, -P'*J, rtol=1e-5), 1:9)
     dp, eps_dt = ibs_kicks(T, 200000, 1e9, false, true)
     F = cholesky(Symmetric(Matrix(P'*D*P)/2)).L
     @test (F \ (dp'*dp/200000/eps_dt)) / F' ≈ I(3) atol=0.02

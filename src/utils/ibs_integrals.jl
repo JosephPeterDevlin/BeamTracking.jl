@@ -1,5 +1,5 @@
-# Nodes and weights of the 24-point Gauss-Legendre quadrature on (-1, 1) (Golub-Welsch)
-const IBS_GAUSS_LEGENDRE = let N = 24
+# Nodes and weights of the 16-point Gauss-Legendre quadrature on (-1, 1) (Golub-Welsch)
+const IBS_GAUSS_LEGENDRE = let N = 16
   E = eigen(SymTridiagonal(zeros(N), [k/sqrt(4*k^2 - 1) for k in 1:N-1]))
   SVector{N}(E.values), SVector{N}(2 .* E.vectors[1,:].^2)
 end
