@@ -14,13 +14,15 @@
 
   ibs_damping_on = (ibsparams.ibs_model != IBSModel.GaussianFluctuationsOnly)
   ibs_fluctuations_on = (ibsparams.ibs_model != IBSModel.GaussianDampingOnly)
+  ibs_random_node = (ibsparams.ibs_quadrature == IBSQuadrature.RandomNode)
   if preparing
     stats = PreParameter((b, L) -> ibs_stats(b, L, Val{true}()), (L,))
   else
     stats = ibs_stats(bunch, L, Val{false}())
     isnothing(stats) && return kc
   end
-  params = (get_backend(bunch.coords.v), Val{ibs_damping_on}(), Val{ibs_fluctuations_on}(), stats, g, w, w_inv, L)
+  params = (get_backend(bunch.coords.v), Val{ibs_damping_on}(), Val{ibs_fluctuations_on}(),
+            Val{ibs_random_node}(), stats, g, w, w_inv, L)
   return push(kc, make_kernel_call(BeamTracking.ibs_damping_and_diffusion!, params))
 end
 

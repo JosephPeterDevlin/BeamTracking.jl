@@ -546,6 +546,14 @@ Forms (file: function; why; how a change shows):
   at infinity: a midpoint rule in a periodic (elliptic) substitution converges only as 1/N^2, as
   the integrand is odd at infinity. `T` in `ibs_quadrature` must be a static parameter
   (`typeof(λ1)` captured by the closure: 44 us instead of 0.6).
+- **IBS with one random node** (Dec 26 2026): `ibs_quadrature = IBSQuadrature.RandomNode` (Beamlines
+  0.15.2; default `AllNodes`, bitwise as before) evaluates one node per particle and kick, chosen
+  with probability p and weighted with 1/p (Monte Carlo integration with importance sampling, p
+  the share of the node in the trace of the diffusion tensor at the mean momentum). The mean kick
+  and the diffusion are those of the sum, as the diffusion tensor of each node is positive
+  semidefinite; the choice also makes the damping random, with a variance of second order in the
+  step. A single kick is not Gaussian. Controls: weight W instead of W/p gives 0.13-0.15 of the
+  damping, a uniform choice with the weights W/p 0.54-1.06.
 
 ### Kernel chains and prepared tracking
 

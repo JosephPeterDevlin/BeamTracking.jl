@@ -294,7 +294,7 @@ image size). Read it before changing anything that runs per particle or per elem
 - Element settings in `UniversalParams`: `n_steps`/`ds_step` (per slice, one independent 
   variable), `n_slices`, `fringe_at`, `fringe_in`, `fringe_out` (`Union{Nothing,HardEdge}`, the
   models; `fringe_at` the ends that use them), `rad_damping`, `rad_fluctuations`; IBS in 
-  `IBSParams` (`ibs_model::IBSModel.T`). Setting `L = 0` switches to `Exact()`.
+  `IBSParams` (`ibs_model::IBSModel.T`, `ibs_quadrature::IBSQuadrature.T`). Setting `L = 0` switches to `Exact()`.
 - Every element in a `Beamline` is an `InheritParams` child of the element it was made from. 
   Setting a property on a child writes to the shared parent; only a group put in the child's 
   `pdict` overrides.

@@ -29,4 +29,18 @@ using Random
     @test b2.coords.v[1:100,:] ≈ b1.coords.v rtol=1e-12
     @test b2.coords.v[101:end,:] == v_lost
   end
+
+  # One random quadrature node per kick: the mean damping of the sum over all nodes
+  v2 = randn(100000,6) .* [1e-4 1e-5 1e-5 1e-6 1e-3 1e-4]
+  function kicks(quadrature)
+    drift.ibs_quadrature = quadrature
+    b = Bunch(v = copy(v2), species = line.species_ref, p_over_q_ref = line.p_over_q_ref, weight = 1e5)
+    track!(b, line)
+    return b.coords.v[:,2:2:6] .- v2[:,2:2:6]
+  end
+  dp_all = kicks(IBSQuadrature.AllNodes)
+  dp_one = kicks(IBSQuadrature.RandomNode)
+  @test dp_all == kicks(IBSQuadrature.AllNodes)
+  @test dp_one != dp_all
+  @test sum(v2[:,2:2:6] .* dp_one, dims=1) ≈ sum(v2[:,2:2:6] .* dp_all, dims=1) rtol=0.02
 end

@@ -1,5 +1,5 @@
 # stats: the statistics of the Bunch (one argument, so that prepared tracking computes them once per call)
-@inline function ibs_damping_and_diffusion!(i, coords::Coords, backend, ::Val{damping_on}, ::Val{fluctuations_on}, stats, g, w, w_inv, L) where {damping_on, fluctuations_on}
+@inline function ibs_damping_and_diffusion!(i, coords::Coords, backend, ::Val{damping_on}, ::Val{fluctuations_on}, ::Val{random_node}, stats, g, w, w_inv, L) where {damping_on, fluctuations_on, random_node}
   tilde_m, gamma_0, b_coeff, lambdas, quadrature, P, sigma_inv, means = stats
   @inbounds begin
     if isprimitivetype(eltype(coords.v))
@@ -71,16 +71,22 @@
       xi2_y = wy*xi_y
       xi2_z = wz*xi_z
 
-      # Integrals over s of the damping vector (S_i) and the diffusion tensor (T_i, S_ij)
+      # Integrals over s of the damping vector (S_i) and the diffusion tensor (T_i, S_ij):
+      # the sum over all nodes, or one random node weighted with its inverse probability
       log_rho = -X_A_X/2 - X_B_P - P_C_P/2
       S_x = S_y = S_z = zero(log_rho)
       T_x = T_y = T_z = zero(log_rho)
       S_xy = S_xz = S_yz = zero(log_rho)
-      for n in axes(quadrature, 2)
-        a_x = quadrature[2,n]
-        a_y = quadrature[3,n]
-        a_z = quadrature[4,n]
-        f = quadrature[1,n]*exp(log_rho + (a_x*xi2_x + a_y*xi2_y + a_z*xi2_z)/2)
+      for n in (random_node ? Base.OneTo(1) : axes(quadrature, 2))
+        if random_node
+          W, a_x, a_y, a_z = random_ibs_node(log_rho, quadrature)
+        else
+          W = quadrature[1,n]
+          a_x = quadrature[2,n]
+          a_y = quadrature[3,n]
+          a_z = quadrature[4,n]
+        end
+        f = W*exp(log_rho + (a_x*xi2_x + a_y*xi2_y + a_z*xi2_z)/2)
         f_x = f*a_x
         f_y = f*a_y
         f_z = f*a_z
