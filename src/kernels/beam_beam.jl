@@ -103,8 +103,8 @@ to it), of second order kicks at the nodes of `beam_beam_nodes`.
 end
 
 
-# The transverse kinetic momentum, and P, ps, E and the momentum rel_p = |p| from the coordinates
-# on a plane of constant ζ. The particle is lost if it does not move forward
+# The transverse kinetic momentum, and P, ps, E, the momentum rel_p = |p| and pz = |p| - 1 from the
+# coordinates on a plane of constant ζ. The particle is lost if it does not move forward
 @inline function light_cone_momenta(i, coords::Coords, tilde_m, Ksol)
   @FastGTPSA begin @inbounds begin
     v = coords.v
@@ -129,8 +129,10 @@ end
     ps = vifelse(good_momenta, ps, P_1)
     E = P + half_diff
     rel_p = sqrt(ps*ps + pt2)
+    # |p| - 1 = (P - 1) - (P - ps) + (|p| - ps), without the rounding error of |p|
+    pz = v[i,PZI] - half_diff + pt2/(rel_p + ps)
   end end
-  return px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive
+  return px_k, py_k, pt2, P, ps, E, rel_p, pz, half_diff, alive
 end
 
 
@@ -216,7 +218,7 @@ end
 # Between two planes of constant ζ (eq. 11), forward or backward
 @makekernel fastgtpsa=true function light_cone_drift!(i, coords::Coords, tilde_m, a, Ksol, dzeta)
   v = coords.v
-  px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
+  px_k, py_k, pt2, P, ps, E, rel_p, pz, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
   sigma = dzeta/P
   new_z = v[i,ZI] - 2*half_diff*sigma
   light_cone_transverse!(i, coords, tilde_m, a, Ksol, px_k, py_k, pt2, ps, rel_p, sigma, alive)
@@ -227,14 +229,13 @@ end
 # From the plane ζ to the plane s = 0 (eq. 21)
 @makekernel fastgtpsa=true function exit_light_cone!(i, coords::Coords, tilde_m, a, Ksol, zeta)
   v = coords.v
-  px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
+  px_k, py_k, pt2, P, ps, E, rel_p, pz, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
   sigma = -(zeta + v[i,ZI]/2)/ps
   Z = v[i,ZI] - 2*half_diff*sigma
   new_z = Z*rel_p/E
-  new_pz = v[i,PZI] - (tilde_m*tilde_m/(E + rel_p) - pt2/(rel_p + ps))/2
   light_cone_transverse!(i, coords, tilde_m, a, Ksol, px_k, py_k, pt2, ps, rel_p, sigma, alive)
-  v[i,ZI]  = vifelse(alive, new_z,  v[i,ZI])
-  v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+  v[i,ZI]  = vifelse(alive, new_z, v[i,ZI])
+  v[i,PZI] = vifelse(alive, pz, v[i,PZI])
 end
 
 
@@ -355,16 +356,15 @@ end
 end
 
 
-# The functions of radiation.jl take pz of the particle, not P - 1. Returns the vector potential,
-# and ps and P, for lengths ds = ps*dζ/P
+# The functions of radiation.jl and spin.jl need pz to be the relative momentum deviation.
+# Returns the vector potential, ps and P, for lengths ds = ps*dζ/P
 @inline function from_light_cone!(i, coords::Coords, tilde_m, Ksol)
   v = coords.v
-  px_k, py_k, pt2, P, ps, E, rel_p, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
+  px_k, py_k, pt2, P, ps, E, rel_p, pz, half_diff, alive = light_cone_momenta(i, coords, tilde_m, Ksol)
   @FastGTPSA begin @inbounds begin
     ax = v[i,PXI] - px_k
     ay = v[i,PYI] - py_k
-    new_pz = v[i,PZI] - (tilde_m*tilde_m/(E + rel_p) - pt2/(rel_p + ps))/2
-    v[i,PZI] = vifelse(alive, new_pz, v[i,PZI])
+    v[i,PZI] = vifelse(alive, pz, v[i,PZI])
   end end
   return ax, ay, ps, P
 end
