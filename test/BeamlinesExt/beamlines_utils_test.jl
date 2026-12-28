@@ -109,7 +109,7 @@ end
     @test dual ≈ (trk(1.0 + h; n_slices) .- trk(1.0 - h; n_slices)) ./ (2h) rtol=1e-7
   end
   d = Descriptor(1, 1)
-  tps = trk(1.0 + TPS64(@vars(d)[1]))
+  tps = trk(1.0 + TPS64(vars(Val(d))[1]))
   @test GTPSA.scalar.(tps) == trk(1.0)
   @test [t[1] for t in tps] ≈ ForwardDiff.derivative(trk, 1.0) rtol=1e-12
 end
@@ -172,5 +172,65 @@ end
     b = Bunch(copy(v); species=e, p_over_q_ref=bl(0.3).p_over_q_ref)
     track!(b, bl(0.3 + 0*Time()); use_explicit_SIMD=true)
     @test b.coords.v ≈ b0.coords.v rtol=4eps()
+  end
+end
+
+@testset "Numbers next to TPSs with another current Descriptor" begin
+  # A TPS in one place next to numbers in the others: the numbers become TPSs of its Descriptor d1. They
+  # became ones of the current Descriptor (the last one made), an error if that is not d1
+  e = Species("electron")
+  R = Beamlines.E_to_R(e, 5e9)
+  d1 = Descriptor(7, 2)
+  x = vars(d1)
+  k, o = x[7], one(x[7])
+  coefs(t::TPS) = [t[i] for i in 0:GTPSA.numcoefs(t)-1]
+  coefs(t) = t
+  # Two elements: the second one starts with the reference momentum that the first one leaves
+  lines = (
+    (L, m) -> [Drift(L=L), Quadrupole(L=L, Kn1=0.3 + m, Kn2L=0.1, tilt2=0.1)],
+    (L, m) -> [SBend(L=L, g=0.1, Kn0=0.1 + m, e1=0.05, tracking_method=Exact(), fringe_in=HardEdge()), Solenoid(L=L, Bsol=0.1 + m, Ks1=0.1)],
+    (L, m) -> [LatElement(L=L, En0=1e5*(1 + m), tracking_method=Exact()), Quadrupole(L=L, Bn1=1.0 + m, tracking_method=MatrixKick(), n_slices=2)],
+    (L, m) -> [RFCavity(L=L, voltage=1e6, rf_frequency=5e8, Kn1=0.1 + m, tracking_method=SaganCavity(n_cells=2)), Multipole(L=0.0, Kn0L=1e-3 + m)],
+  )
+  # The TPS in: a strength, the length, the reference momentum of the Bunch, of the line, of both; ramps
+  for line in lines, (L, m, pb, pl) in ((0.5, k, R, R), (0.5 + k, 0.0, R, R), (0.5, 0.0, R*(1 + k), 1.001*R), (0.5, 0.0, R*o, R*(1 + k)),
+                                         (0.5, 0.0, R*(1 + k), R*(1 + k)), (0.5, 0.0, R*(1 + k), R*(1 + 1e5*Time()))), prepared in (false, true)
+    # (a SaganCavity does not support a time dependent energy gain)
+    line === last(lines) && pl isa TimeDependentParam && continue
+    function run()
+      # (behind another Beamline, which the energy gain of the SaganCavity is relative to)
+      bl = Branch([Beamline([Marker()]; species_ref=e, p_over_q_ref=R), Beamline(line(L, m); species_ref=e, p_over_q_ref=pl)]).beamlines[2]
+      b = Bunch(reshape(1e-3*o .+ x[1:6], 1, 6); species=e, p_over_q_ref=pb, t_ref=0.0*o)
+      prepared ? track!(b, btbl.prepare(b, bl; notify=false)) : track!(b, bl; notify=false)
+      return coefs.(b.coords.v), coefs(b.p_over_q_ref), coefs(b.t_ref), b.coords.state
+    end
+    GTPSA.desc_current = d1
+    expected = run()
+    Descriptor(2, 1)
+    @test isequal(run(), expected)
+  end
+end
+
+@testset "TPS strengths next to numbers, of any Descriptor" begin
+  # A DefExpr that is a TPS next to a number of another order (needs Beamlines 0.15.1), or a length that is a TPS: the
+  # numbers become TPSs of its Descriptor, not of the current one (d2, with which the TPSs cannot be combined)
+  d1 = Descriptor(3, 2)
+  x = 0.1 + vars(d1)[1]
+  c = Context(k=x)
+  co(v) = [[t[i] for i in 0:GTPSA.numcoefs(t)-1] for v in v for t in v]
+  for (q, L) in ((LatElement(Kn1=DefExpr(c -> c.k), Kn2=0.1, tilt2=0.3), 0.5), (LatElement(Kn1=0.2, Ks2L=0.1), x)),
+      (f, args) in ((btbl.get_strengths, (10.0, 1.0)), (btbl.get_integrated_strengths, (10.0, 1.0)), (btbl.get_strengths, (x, 1.0)))
+    bm = Beamlines.deval(q.BMultipoleParams, c)
+    d2 = Descriptor(2, 1)
+    r = f(bm, L, args...)
+    @test GTPSA.desc_current == d2 && all(t -> GTPSA.getdesc(t) == d1, Iterators.flatten(r))
+    GTPSA.desc_current = d1 # (the numbers were converted right with it)
+    @test isequal(co(r), co(f(bm, L, args...)))
+  end
+  for (e, L) in ((LatElement(En1=DefExpr(c -> c.k), En2=0.1, etilt2=0.3), 0.5), (LatElement(En1=0.2, Es2L=0.1), x))
+    em = Beamlines.deval(e.EMultipoleParams, c)
+    d2 = Descriptor(2, 1)
+    r = btbl.get_e_strengths(em, L)
+    @test GTPSA.desc_current == d2 && all(t -> GTPSA.getdesc(t) == d1, Iterators.flatten(r))
   end
 end

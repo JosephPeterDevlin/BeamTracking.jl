@@ -59,7 +59,7 @@ function resolve_reference!(bunch::Bunch, species_ref, p_over_q_ref, notify::Boo
       t_ref = bunch.t_ref
       p0 = p_over_q_ref isa TimeDependentParam ? p_over_q_ref(t_ref) : p_over_q_ref
       notify && println("Setting bunch.p_over_q_ref = $p0 (reference p_over_q_ref from the Beamline at t_ref = $t_ref)")
-      setfield!(bunch, :p_over_q_ref, typeof(bunch.p_over_q_ref)(p0))
+      setfield!(bunch, :p_over_q_ref, as_bunch_ref(bunch, p0))
     end
   end
   sign(bunch.p_over_q_ref) == sign(chargeof(bunch.species)) || error(lazy"bunch.p_over_q_ref = $(bunch.p_over_q_ref) has the wrong sign for species $(bunch.species)")
@@ -67,6 +67,10 @@ function resolve_reference!(bunch::Bunch, species_ref, p_over_q_ref, notify::Boo
 
   return TrackReference(species_ref, p_over_q_ref, field_scale)
 end
+
+# The reference momentum p as that of bunch: in its number type, and next to a TPS in its TPSA
+@inline as_bunch_ref(bunch, p) = convert(typeof(bunch.p_over_q_ref), bunch.p_over_q_ref isa AbstractTPS ?
+                                         first(Beamlines.promote_values(p, bunch.p_over_q_ref)) : p)
 
 #---------------------------------------------------------------------------------------------------
 
@@ -80,13 +84,10 @@ make_static(a) = a
 #---------------------------------------------------------------------------------------------------
 
 # Zero with all its derivatives, for decisions that skip work (a rotation, a coupled solution):
-# a knob at zero is not zero. == has this meaning for numbers, ForwardDiff Duals (which compare
-# their partials too), TimeDependentParams (zero only if constant) and PreParameters (never, so
-# the stored values decide then); a TPS of GTPSA v1 compares only its value with ==, isequal
-# compares every coefficient. (If GTPSA's == compares the coefficients too, as planned for v2,
-# the TPS method is no longer needed and stays correct)
+# a knob at zero is not zero. == has this meaning for numbers, Duals and TPSs (which compare their
+# derivatives too), TimeDependentParams (zero only if constant) and PreParameters (never, so the
+# stored values decide then)
 exactly_zero(x) = x == 0
-exactly_zero(x::TPS) = isequal(x, 0)
 
 # Whether the body frame of an element is rolled against its branch frame without misalignment:
 # a bend with tilt_ref (PALS). The roll is part of the branch <-> body transform (alignment)
@@ -120,32 +121,35 @@ no loss in computing both but benefit of branchless.
 # Not inlined: it runs once per element (slice) on the host, and its broadcasts of static arrays,
 # inlined into universal! of every element shape, were 36% of the line tables of its stored code
 @noinline function get_strengths(bm, L, p_over_q_ref, field_scale, nrm=nothing)
-  bmn = getfield(bm, :n)
-  bms = getfield(bm, :s)
-  bmtilt = getfield(bm, :tilt)
   # A PreParameter reference momentum (prepared tracking with a time dependent reference energy)
   # does not enter T: the strengths stay numbers, and only those divided by it are PreParameters.
   # Nor does a TimeDependentParam one (per-particle ramp): only those divided by it are time
   # dependent (as TimeDependentParams, the nested closures of the rotation took long to build into
   # the types of the kernels at run time)
-  ptype = p_over_q_ref isa PreParameter || p_over_q_ref isa TimeDependentParam ? typeof(L) :
-          typeof(p_over_q_ref)
+  pref = p_over_q_ref isa PreParameter || p_over_q_ref isa TimeDependentParam ? L : p_over_q_ref
+  # Next to a TPS (L, pref) the strengths become TPSs of its TPSA
+  if L isa AbstractTPS || pref isa AbstractTPS
+    bm = first(Beamlines.promote_values(bm, L, pref))
+  end
+  bmn = getfield(bm, :n)
+  bms = getfield(bm, :s)
+  bmtilt = getfield(bm, :tilt)
   if isconcretetype(eltype(bmn))
     T = promote_type(eltype(bmn),
-                    typeof(L), ptype
+                    typeof(L), typeof(pref)
     )
   else
     if bmn isa AbstractArray
       T = promote_type(reduce(promote_type, typeof.(bmn)), 
                       reduce(promote_type, typeof.(bms)),
                       reduce(promote_type, typeof.(bmtilt)),
-                      typeof(L), ptype
+                      typeof(L), typeof(pref)
       )
     else
       T = promote_type(typeof(bmn), 
                       typeof(bms),
                       typeof(bmtilt),
-                      typeof(L), ptype
+                      typeof(L), typeof(pref)
       )
     end
   end
@@ -211,32 +215,35 @@ end
 
 # Not inlined (as get_strengths)
 @noinline function get_integrated_strengths(bm, L, p_over_q_ref, field_scale)
-  bmn = getfield(bm, :n)
-  bms = getfield(bm, :s)
-  bmtilt = getfield(bm, :tilt)
   # A PreParameter reference momentum (prepared tracking with a time dependent reference energy)
   # does not enter T: the strengths stay numbers, and only those divided by it are PreParameters.
   # Nor does a TimeDependentParam one (per-particle ramp): only those divided by it are time
   # dependent (as TimeDependentParams, the nested closures of the rotation took long to build into
   # the types of the kernels at run time)
-  ptype = p_over_q_ref isa PreParameter || p_over_q_ref isa TimeDependentParam ? typeof(L) :
-          typeof(p_over_q_ref)
+  pref = p_over_q_ref isa PreParameter || p_over_q_ref isa TimeDependentParam ? L : p_over_q_ref
+  # Next to a TPS (L, pref) the strengths become TPSs of its TPSA
+  if L isa AbstractTPS || pref isa AbstractTPS
+    bm = first(Beamlines.promote_values(bm, L, pref))
+  end
+  bmn = getfield(bm, :n)
+  bms = getfield(bm, :s)
+  bmtilt = getfield(bm, :tilt)
   if isconcretetype(eltype(bmn))
     T = promote_type(eltype(bmn),
-                    typeof(L), ptype
+                    typeof(L), typeof(pref)
     )
   else
     if bmn isa AbstractArray
       T = promote_type(reduce(promote_type, typeof.(bmn)), 
                       reduce(promote_type, typeof.(bms)),
                       reduce(promote_type, typeof.(bmtilt)),
-                      typeof(L), ptype
+                      typeof(L), typeof(pref)
       )
     else
       T = promote_type(typeof(bmn), 
                       typeof(bms),
                       typeof(bmtilt),
-                      typeof(L), ptype
+                      typeof(L), typeof(pref)
       )
     end
   end
@@ -279,6 +286,10 @@ end
 end
 
 @inline function get_e_strengths(em, L)
+  # As in get_strengths
+  if L isa AbstractTPS
+    em = first(Beamlines.promote_values(em, L))
+  end
   emn = getfield(em, :n)
   ems = getfield(em, :s)
   emtilt = getfield(em, :etilt)
@@ -381,8 +392,8 @@ drift_params(ele) = ele.drift
 function drift_params(species::Species, p_over_q_ref)
   beta_gamma_0 = R_to_beta_gamma(species, p_over_q_ref)
   tilde_m = 1/beta_gamma_0
-  gamsqr_0 = @FastGTPSA 1+beta_gamma_0*beta_gamma_0
-  beta_0 = @FastGTPSA beta_gamma_0/sqrt(gamsqr_0)
+  gamsqr_0 = @FastTPSA 1+beta_gamma_0*beta_gamma_0
+  beta_0 = @FastTPSA beta_gamma_0/sqrt(gamsqr_0)
   return tilde_m, gamsqr_0, beta_0
 end
 

@@ -289,7 +289,7 @@ end
       M = ForwardDiff.jacobian(f, v0[2,:])
       @test M*J*M' ≈ J atol=1e-11
       # GTPSA, scalar part and first order
-      v = reshape(v0[2,:] + @vars(D1), 1, 6)
+      v = reshape(v0[2,:] + vars(Val(D1)), 1, 6)
       m = vec(track_one(vec(v), ele))
       @test GTPSA.jacobian(m) ≈ M rtol=1e-11
       @test scalar.(m) ≈ f(v0[2,:]) rtol=1e-13
@@ -351,7 +351,7 @@ end
     @test sample_var(b.coords.v[:,6]) ≈ variance rtol=5*sqrt(2/N)
     b = track_bb(v0, BeamBeam(; rad_fluctuations=true, Ksol=0.8, p..., n_particles_strong=1e-10); species=electron, E)
     @test b.coords.v ≈ v0 atol=1e-15
-    f(rad_fluctuations) = (b = Bunch(reshape(v0[2,:] + @vars(D1), 1, 6); species=electron, p_over_q_ref=R(electron, E));
+    f(rad_fluctuations) = (b = Bunch(reshape(v0[2,:] + vars(Val(D1)), 1, 6); species=electron, p_over_q_ref=R(electron, E));
                            track!(b, BeamBeam(; rad_fluctuations, p...); notify=false).coords.v)
     @test all(normTPS.(f(true) - f(false)) .== 0)
     # A batch of lengths of the strong beam
@@ -598,14 +598,14 @@ end
     end
 
     # Faddeeva function: values on the axes, no overflow far away, and Taylor coefficients on both
-    # sides of the switch between GTPSA's wf and the rational function: w' = -2z*w + 2i/√π,
+    # sides of the switch between GTPSA's erfcx and the rational function: w' = -2z*w + 2i/√π,
     # w^(n+2) = -2z*w^(n+1) - 2(n+1)*w^(n)
     for T in (Float64, Float32)
       @test all(isapprox.(BeamTracking.faddeeva(T(0), T(1)), (0.427583576155807, 0), atol=4*eps(T)))
       @test all(isapprox.(BeamTracking.faddeeva(T(1), T(0)), (exp(-1), 0.6071577058413937), atol=8*eps(T)))
       @test all(isapprox.(BeamTracking.faddeeva(T(0), T(100)), (0.005641613782989433, 0), rtol=8*eps(T), atol=eps(T)/100))
     end
-    x, y = @vars(Descriptor(2, 3))
+    x, y = vars(Descriptor(2, 3))
     for r in (0.5, 3.9, 4.1, 9.0, 30.0), phi in (0.1, 1.0, 2.5)
       z = r*cis(phi)
       w = [complex(BeamTracking.faddeeva(real(z), imag(z))...)]

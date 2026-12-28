@@ -11,23 +11,30 @@ Float64), for bitwise equalities the tests rely on, or for speed that was measur
 algebraically ("simplify", hoist, merge divisions, reorder a sum) silently undoes that work: the
 tests still run and ESR still tracks, but errors grow coherently over turns. This register lists
 them; the details and numbers are in the dated bullets below and in `performance.md`. Whoever
-changes such a form, or a tool that rewrites expressions (`@FastGTPSA`, a macro, a code
+changes such a form, or a tool that rewrites expressions (`@FastTPSA`, a macro, a code
 formatter, an LLM refactor), must keep it or remeasure as the bullet says.
 
-**`@FastGTPSA` (GTPSA) is applied to code for every number type.** `@makekernel fastgtpsa=true`
-wraps a whole kernel body in it, and helpers use it directly (`quat_mul`, `exact_bend_constants`,
-`cavity!`, `omega_cavity`, fringes, radiation, Implicit, the quadrupole series, ...): Float64,
-Float32, Float16, `SIMD.Vec` lanes and ForwardDiff Duals all run through the rewritten code, not
-only TPS. For every type except TPS it must compute **exactly what is written**: the same
-operations, grouping, operand order and constant types. As of GTPSA 1.x and the v2 branch
-(6407a1f, Dec 2026) it does: in a block only assignment lines are rewritten; `a + b + c` and
-`a*b*c` are folded left as Julia does; `+ - * / ^` become `± ∓ ⨰ ⨱ ⤊`, which fall back to the
-same operator for non-TPS (`^` becomes `^(x, n)`, not `literal_pow`: bitwise the same as `x*x`
-and `x*x*x` for Float64/Float32, 10⁶ arguments, 1.10 and 1.13; only Sagan uses `^`); functions
-in its list (`sqrt, sin, ..., sincu, sinhcu, atan, abs, ...`) become `GTPSA.__t_f(a) = f(a)`, so a
-BeamTracking helper with such a name must be a method of GTPSA's function (`import GTPSA:
-sincu, sinhcu`), otherwise GTPSA's would be called; any other call (`muladd`, `vifelse`,
-`sincos_s`, `one_sincu`, `inv`, ...) and its arguments are left alone. A FastGTPSA change that
+**`@FastTPSA` (TPSAInterface) is applied to code for every number type.** `@makekernel
+fasttpsa=true` wraps a whole kernel body in it, and helpers use it directly (`quat_mul`,
+`exact_bend_constants`, `cavity!`, `omega_cavity`, fringes, radiation, Implicit, the quadrupole
+series, ...): Float64, Float32, Float16, `SIMD.Vec` lanes and ForwardDiff Duals all run through
+it, not only TPS. For every type except TPS it must compute **exactly what is written**: the
+same operations, grouping, operand order and constant types. TPSAInterface 0.4 does: each right
+hand side (of every assignment in a block, also `+=`) binds its leaves (variables, indexing, calls
+of other functions) first, from left to right, then is the expression as written; whether a leaf
+is a TPS is decided by the types at compile time, so float kernels contain no TPS code. A `+` or
+`*` of 5 or more operands is nested from the left (the order of Base): Base's `afoldl` is not
+inlined for `Vec`s and Duals, and the 8 factors of `dipole_edge!`'s `y_sqrt2` cost +4.6%
+instructions and +9% cycles per ESR bend, +3% per turn (before TPSAInterface a9ad3fc, Dec 21 2026; GTPSA
+1's macro nested too). Outside of the macro, group long products of `Vec`s by hand. The
+operations are `+ - * / ^` and the functions of `TPSAInterface.FAST_FUNCTIONS` (`sqrt, sin, ...,
+sincu, sinhcu, atan, abs, ...`) by the name they have where the macro is used (also qualified):
+BeamTracking's `sincu`, `sinhcu` and `asincu` are TPSAInterface's (BeamTracking adds the methods
+for `Vec`s), so a TPS gets its TPSA package's methods. `x^n` is `literal_pow` as written (GTPSA
+1's `@FastGTPSA` made it `^(x, n)`: bitwise the same for Float64/Float32, 10⁶ arguments, 1.10 and
+1.13; only Sagan uses `^`). GTPSA 1's macro called every operation through a non-inlined wrapper
+(`GTPSA.__t_f`); without them LLVM may fuse a `muladd` differently (Dual `expq`: a few ulps in
+0.3% of arguments, Dec 21 2026; floats and `Vec`s identical). A change of the macro that
 reorders, regroups, contracts (`a*b + c` into `muladd`/`fma`), splits `muladd`, replaces `a/b`
 by `a*inv(b)` (GTPSA's own TPS division works that way) or folds constants differently for
 non-TPS changes BeamTracking's results. Check an update with: the instruction mix of the
@@ -125,11 +132,27 @@ Forms (file: function; why; how a change shows):
   (`t = t_ref - τ/c` after `bmad_to_mad!`; `t_ref` is the slip, 0 for the same species).
 - `reference_momentum_shift!`/`reference_time_shift!` use `muladd` (never a local `fma` that 
   shadows `Base.fma`).
-- `sincu`/`sinhcu` (`src/utils/math_simd.jl`): Taylor series through `x^8` for `|x| < 0.1`, 
+- `sincu`/`sinhcu` (TPSAInterface's; the `Vec` methods in `src/utils/math_simd.jl`, the same
+  series lane by lane): Taylor series through `x^8` for `|x| < 0.1`, 
   `sin(x)/x` above, for every float type; within 1 eps (Float64, Float32) and ForwardDiff 
-  derivatives to ~1e-14 (those of `sin(x)/x` cancel near 0). TPS arguments use GTPSA's own 
-  `sincu`. A series to `x^2` below 0.004 had been off by up to 2e-12 (bends and coordinate 
+  derivatives to ~1e-14 (those of `sin(x)/x` cancel near 0). TPS arguments use the TPSA
+  package's `sincu`. A series to `x^2` below 0.004 had been off by up to 2e-12 (bends and coordinate 
   transforms with small angles; it made exact bends depend on `n_steps` at 1e-12).
+- Conditions of kernels that lose a particle or avoid a zero denominator compare `scalar(x)`
+  (`src/utils/math_simd.jl`), the number without its derivatives: Duals and TPSs compare their
+  derivatives when the values are equal, so a particle that just grazes the exit face of a bend
+  was lost as a number but stayed alive as a Dual, with NaN derivatives, and a TPS knob at zero
+  strength was inverted in `exact_bend!`, an error (Dec 2026). Not needed where a condition only
+  chooses between a series and the closed form (`sincu`, `sincos_quaternion`, ...): both are
+  right at the threshold (Duals there: values to 1 eps, first and second derivatives to 1e-13).
+  Implicit's `value` takes off only one level of a nested Dual: Implicit computes the
+  derivatives of that level itself, and with `scalar` second derivatives would be 0. The
+  decisions on the host that skip work (`has_face`, `exactly_zero`) do look at the derivatives:
+  a knob at zero keeps its code.
+- A `@generated` function's generator runs in the world of its definition, where no TPSA package
+  is loaded (BeamTracking does not depend on one): there `promote_type(TPS64, Float64)` gave
+  `Real` (`normalized_field`, Dec 21 2026). A generator recognizes a TPS by `<: AbstractTPS` and
+  leaves what needs the package's methods (promotion, `numtype`) to the generated body.
 - `TimeDependentParam{F<:TimeFunction}` is parametric, so operations on it build closures of known 
   types and evaluation is type stable (see "Performance rules").
 - Float32 tracking: `num_lower(T, ::TimeFunction)` rebuilds the closure tree with the 
@@ -319,6 +342,21 @@ Forms (file: function; why; how a change shows):
   (86 after this change), per coordinate up to 256 ulps (y near 0), always within 2 ulps
   of the largest coordinate (maintainer to decide whether to compare that way).
   Not done: `exact_drift!` and `exact_solenoid!` still divide by `gamsqr_0`.
+- **Fewer TPSs made by the drift and the kicks** (Dec 21 2026). A new TPS is an allocation, and with
+  threads their garbage collection limits high-order optics. `exact_drift!` makes 6 per call
+  (10 before), `quadrupole_kick!` 5 (9), `multipole_kick!` 3 for any orders (11 for a dipole, 25
+  for a sextupole, 35 for orders 1-3): `normalized_field` was outside of `@FastTPSA`. How: a value
+  that is not needed anymore gives its TPS to the next one (`P_s = P_s2; @FastTPSA! P_s = ...`), and
+  `vifelse_one`/`vifelse_zero` (`math_simd.jl`) make the one or zero of a TPS only if it is used.
+  A TPS holds the memory of its coefficients, so **`@FastTPSA!` only writes into TPSs the kernel
+  made** (results of operations; a plain `a = b` shares the TPS of `b`), never into one read from
+  `coords` or an argument: callbacks and users store them. The kernels that use it are `@makekernel` without `fasttpsa=true`, with
+  the statements in `@FastTPSA begin ... end` (inside the outer macro, `@FastTPSA!` would copy a
+  new TPS). Bitwise for every type, TPSs too. The order of the statements is kept: with z before x
+  and y the drift needs 4 TPSs and the quadrupole kick 4, but the machine code of their float
+  instances changes (register moves; -12 to +8 instructions per `VecRange{8}` instance, Dual
+  quadrupole kick +16). Test: "TPSs made by the drift and the kicks, and saved coordinates"
+  (`IntegrationTracking_test.jl`).
 - **Exact bend: quantities of the step once per element** (Dec 15 2026). `exact_bend!` takes
   `bc = exact_bend_constants(theta, g, L)` (sincu, sin, cos of theta, sign(L), Ls, alpha0, xi0,
   one_sincu(theta/2), chord0, sincos_s(theta/4); default: computed by each particle); the last of
@@ -549,14 +587,14 @@ Forms (file: function; why; how a change shows):
     r = 5e-4; Float32 6e-4 at 1e-3), so below |r| = 1e-3 (Float32: 0.03) an expansion through r⁴ is
     used (3e-15). 24-point Gauss-Legendre quadrature is as accurate to 10 sigma, but 3e-9 off at 15
     and slower with SIMD (`Vec{8}`: 85 vs 53 ns per particle).
-  - Write `@inbounds @FastGTPSA begin`, not `@FastGTPSA @inbounds begin`: then only the last value
-    of the block becomes a TPS, the variables in it stay GTPSA temporaries and get overwritten (it
-    crashed with a round beam).
+  - Write `@inbounds @FastTPSA begin`, not `@FastTPSA @inbounds begin`: with GTPSA 1's macro only
+    the last value of the block then became a TPS, the variables in it stayed temporaries and got
+    overwritten (it crashed with a round beam; not checked with TPSAInterface's).
   - `faddeeva`: Weideman's rational function, 40 terms (Float64: max 7 eps against BigFloat; 36: 33;
     48: 8) or 16 (Float32: 6 eps), in real arithmetic. Against Yi-Kai Kan's version (`Complex`,
     48 terms, lanes one by one; M4, ns per particle): Float64 74 vs 82, `Vec{8}` 16 vs 81, Float32
     22 vs 74, `Vec{16}` 3.6 vs 74; that one is also NaN for y > ~26 (0*exp(-z²)). TPS: GTPSA's `wf`
-    is 26-46x faster than the rational function (order 3: 0.9 vs 28 µs) but loses digits with |z|
+    (called as `SpecialFunctions.erfcx(-iz)`, bitwise the same, so without depending on GTPSA) is 26-46x faster than the rational function (order 3: 0.9 vs 28 µs) but loses digits with |z|
     and is wrong from |z| = 8 at order 3, so it is used for |z| < 4 only.
   - `solenoid_spin!` is shared with `exact_solenoid!`, the scheme weights with the integrators.
 
@@ -633,12 +671,11 @@ Forms (file: function; why; how a change shows):
     the chunk's rows are current: `before_turn` must use the state of the chunk's Bunch. Chunks
     of 128 B in every per-particle array (128 particles) were measured and not kept (below).
   - `Threads.@threads :dynamic` over the chunks (it can be nested in another threaded region,
-    `:static` cannot). TPS coordinates are tracked serially, neither in chunks nor per launch
-    (`launch!` threads only isbits coordinates): GTPSA before v2 is not thread-safe (TPS in chunks
-    on 4 threads aborted the process, in `mad_tpsa_impl.h`; so did plain `track!` with
-    `use_cpu_multithreading`). The isbits guard in `launch!` is a compile-time constant: the 96
-    `launch!`/`run!` instances compiled by ESR tracking (Float64, Float32) have the same
-    instruction mix with and without it (lts; 1.13 up to one `orr` of an address, noise).
+    `:static` cannot). TPS coordinates are threaded as numbers are, in chunks and per launch
+    (GTPSA 2 is thread-safe; with GTPSA 1 they were tracked serially): bitwise as serial, static and
+    dynamic Descriptors, with spin and a TPS knob in the strengths (8 threads; 200 particles of
+    order 3 with 6 variables and a knob: 3.5-4x faster on 1.10, 5-6x on 1.13; Apple M4, other jobs
+    running).
   - IBS is the only dependence between particles across chains (statistics of the whole Bunch):
     with an IBS chain (`PreKernelChain.ibs`, set by its inner constructor; a chain built at the
     call is assumed to have one) and several chunks each launch is threaded instead, as before.
@@ -650,14 +687,12 @@ Forms (file: function; why; how a change shows):
   - Tests (`beamlines_prepared_test.jl`): 45, 301 and 1001 particles in three chunks through
     `n_chunks = 3` (so also with one thread on CI; the last chunk of 45 and 301 Float64, 301 and
     1001 Float32, has SIMD lanes, half-width lanes and a single particle): static, ramps,
-    `ramp_update_each_particle`, spin (`q` bitwise), Float32 (also with spin), muons, IBS, TPS
-    (serial), the chunk ranges and `before_turn` calls, particles lost at the aperture in every
+    `ramp_update_each_particle`, spin (`q` bitwise), Float32 (also with spin), muons, IBS, TPS,
+    the chunk ranges and `before_turn` calls, particles lost at the aperture in every
     chunk (state, and the losses `before_turn` sees per chunk and turn); negative controls: chunks
     of one shared Bunch differ; chunks of 128 particles fail 10 range checks (all but Float32 301,
-    whose chunks are the same); TPS forced into chunks aborts on 4 threads; without the copy back
-    of the state 1 check fails, without the copy in 29 (the shared state before passes). The
-    test of `launch!`'s isbits guard (TPS through a Beamline with threads) only fails with two or
-    more threads, not on CI's single thread.
+    whose chunks are the same); without the copy back of the state 1 check fails, without the copy in
+    29 (the shared state before passes). CI has a single thread: run them with several threads too.
   - Measured with a prototype of the same design (ESR Float64, Apple M4, ms per turn, best of 4,
     10, 14 threads; serial / threads per launch / chunks of 16 rows): 100 particles
     7.41 / 28.5 / 2.85, 1000 68.9 / 61.4 / 9.3, 10^4 699 / 147 / 73, 10^5 7161 / 989 / 776.

@@ -20,21 +20,21 @@ The Faddeeva function `w(z) = exp(-z^2)*erfc(-iz)` of `z = x + iy` in the upper 
 (`y >= 0`), within 8 eps. By a rational function of x and y without branches, so also for
 `SIMD.Vec`s and ForwardDiff Duals.
 """
-@inline faddeeva(x, y) = _faddeeva_rational(x, y)
+@inline faddeeva(x, y) = _faddeeva_rational(x, y, Val{float_type(typeof(x))}())
 
-# GTPSA's wf is ~30x faster than the rational function with TPS, but its coefficients lose digits
-# with |z| (order 3: 2e-11 at |z| = 4, 5e-10 at 6) and are wrong for |z| >= 8 (orders >= 3)
-function faddeeva(x::TPS, y::TPS)
+# For TPSs erfcx(-iz) = w(z) of the TPSA package is faster: GTPSA's ~30x, but its coefficients lose
+# digits with |z| (order 3: 2e-11 at |z| = 4, 5e-10 at 6) and are wrong for |z| >= 8 (orders >= 3)
+function faddeeva(x::AbstractTPS, y::AbstractTPS)
   if scalar(x)^2 + scalar(y)^2 < 16
-    w = wf(x + im*y)
+    w = SpecialFunctions.erfcx(y - im*x)
     return real(w), imag(w)
   else
-    return _faddeeva_rational(x, y)
+    return _faddeeva_rational(x, y, Val{float_type(typeof(x))}())
   end
 end
 
-@generated function _faddeeva_rational(x::T, y) where {T}
-  TS = float_type(T)
+# (TS as an argument: the generator does not see the methods of a TPSA package)
+@generated function _faddeeva_rational(x, y, ::Val{TS}) where {TS}
   a, L = _weideman_coefficients(TS == Float64 ? 40 : 16)
   a = TS.(a)
   L = TS(L)
@@ -48,7 +48,7 @@ end
     end)
   end
   return quote
-    @FastGTPSA begin
+    @FastTPSA begin
       # inv = 1/(L - iz)
       l_plus = $L + y
       l_minus = $L - y
@@ -112,7 +112,7 @@ function _gaussian_beam_elliptical(x, y, sigma_xx, sigma_yy)
   sqrt_2pi = float_type(typeof(x))(sqrt(2*pi))
   # The Faddeeva function is evaluated in the upper half plane, for abs(y)
   y_1 = vifelse(y < 0, -y, y)
-  @FastGTPSA begin
+  @FastTPSA begin
     diff = sigma_xx - sigma_yy
     ratio = sqrt(sigma_yy/sigma_xx)
     dens = exp(-x*x/(2*sigma_xx) - y*y/(2*sigma_yy))
@@ -124,7 +124,7 @@ function _gaussian_beam_elliptical(x, y, sigma_xx, sigma_yy)
   end
   w1_re, w1_im = faddeeva(x_s, y_s)
   w2_re, w2_im = faddeeva(x_r, y_r)
-  @FastGTPSA begin
+  @FastTPSA begin
     coeff = -sqrt_2pi/sqrt(diff)
     fx = coeff*(w1_im - dens*w2_im)
     fy_1 = coeff*(w1_re - dens*w2_re)
@@ -144,7 +144,7 @@ end
 # F_n(X + Y) = ∫_0^1 v^n*exp(-v*(X + Y)) dv
 function _gaussian_beam_round(x, y, sigma2, r)
   T = float_type(typeof(x))
-  @FastGTPSA begin
+  @FastTPSA begin
     X = x*x/(2*sigma2)
     Y = y*y/(2*sigma2)
     t = X + Y
@@ -155,7 +155,7 @@ function _gaussian_beam_round(x, y, sigma2, r)
   J_x  = _round_integral((one(T), -one(T), T(3/2), -T(3/2), T(15/8)), F, t, d, r, 0)
   J_y  = _round_integral((one(T),  one(T), T(3/2),  T(3/2), T(15/8)), F, t, d, r, 0)
   J_xx = _round_integral((one(T), -T(2), T(7/2), -T(5), T(55/8)), F, t, d, r, 1)
-  @FastGTPSA begin
+  @FastTPSA begin
     fx = -x*J_x/sigma2
     fy = -y*J_y/sigma2
     fxx = (2*X*J_xx - J_x)/sigma2
@@ -170,7 +170,7 @@ end
 # ∫_0^1 v^l*W(r*v)*E(v) dv through r^4, W(h) = Σ w[k+1]*h^k. In E(v) = exp(-v*t)*Σ e_k*(r*v)^k,
 # e_1 = v*d, e_2 = -v*t + (v*d)^2/2, ...
 @inline function _round_integral(w, F, t, d, r, l)
-  @inbounds @FastGTPSA begin
+  @inbounds @FastTPSA begin
     d2 = d*d
     c22 = d2/2
     c33 = d2*d/6
@@ -209,7 +209,7 @@ function coupled_beam_derivatives(x, y, sigma_xx, sigma_xy, sigma_yy, dsigma_xx,
   # R = [e f; f -e], covariance (total/2)*(I + R), is used instead (R^2 = r^2*I)
   T = float_type(typeof(x))
   threshold = T == Float64 ? T(1e-3) : T(0.03)
-  @FastGTPSA begin
+  @FastTPSA begin
     total = sigma_xx + sigma_yy
     e = (sigma_xx - sigma_yy)/total
     f = 2*sigma_xy/total
@@ -228,7 +228,7 @@ function coupled_beam_derivatives(x, y, sigma_xx, sigma_xy, sigma_yy, dsigma_xx,
   sin_2 = vifelse(swap, -f_1, f_1)/r
   c = sqrt((1 + cos_2)/2)
   s = sin_2/(2*c)
-  @FastGTPSA begin
+  @FastTPSA begin
     large = total/2*(1 + r)
     # (the determinant over the other one: 1 - r loses digits for a flat beam)
     small = (sigma_xx*(sigma_yy/total) - sigma_xy*(sigma_xy/total))*2/(1 + r)
@@ -239,7 +239,7 @@ function coupled_beam_derivatives(x, y, sigma_xx, sigma_xy, sigma_yy, dsigma_xx,
   sigma_2 = vifelse(swap, large, small)
   U_1, U_2, U_11, U_22 = gaussian_beam_derivatives(x_1, x_2, sigma_1, sigma_2)
   diff = total*vifelse(swap, -r, r)
-  @FastGTPSA begin
+  @FastTPSA begin
     # U does not change if the beam and the point are rotated together
     U_12 = (x_2*U_1 - x_1*U_2)/diff
     dsigma_11 = c*c*dsigma_xx + 2*c*s*dsigma_xy + s*s*dsigma_yy
@@ -262,7 +262,7 @@ end
 # It is a polynomial in e and f, so also its derivatives are regular at a round beam
 function _coupled_beam_round(x, y, sigma2, e, f, r2, dsigma_xx, dsigma_xy, dsigma_yy)
   T = float_type(typeof(x))
-  @FastGTPSA begin
+  @FastTPSA begin
     Rx = e*x + f*y
     Ry = f*x - e*y
     t = (x*x + y*y)/(2*sigma2)
@@ -276,7 +276,7 @@ function _coupled_beam_round(x, y, sigma2, e, f, r2, dsigma_xx, dsigma_xy, dsigm
   K_1 = _coupled_round_integral(T(5/2), T(35/8), F, t, D, r2, 1, Val(4))
   K_2 = _coupled_round_integral(T(5/2), T(35/8), F, t, D, r2, 2, Val(3))
   K_3 = _coupled_round_integral(T(5/2), T(35/8), F, t, D, r2, 3, Val(2))
-  @FastGTPSA begin
+  @FastTPSA begin
     U_x = (Rx*J_1 - x*J_0)/sigma2
     U_y = (Ry*J_1 - y*J_0)/sigma2
     U_xx = (e*J_1 - J_0 + (x*x*K_1 - 2*x*Rx*K_2 + Rx*Rx*K_3)/sigma2)/sigma2
@@ -289,7 +289,7 @@ end
 
 # ∫_0^1 v^l*W(h^2)*E(v) dv through r^N, W = 1 + w2*h^2 + w4*h^4, D ~ r
 @inline function _coupled_round_integral(w2, w4, F, t, D, r2, l, ::Val{N}) where {N}
-  @inbounds @FastGTPSA begin
+  @inbounds @FastTPSA begin
     D2 = D*D
     J = F[l+1] + D*F[l+3] + r2*(w2*F[l+3] - t*F[l+4]) + D2/2*F[l+5]
     if N >= 3
@@ -310,36 +310,36 @@ function _exp_moments(t)
   dens = exp(-t)
   small = t < 10
   t_down = vifelse(small, t, zero(t))
-  @FastGTPSA begin
+  @FastTPSA begin
     q = 1/(one(T)*(T == Float64 ? 60 : 35)) + 0*t_down
   end
   for n in (T == Float64 ? 59 : 34):-1:10
-    q = @FastGTPSA (1 + t_down*q)/n
+    q = @FastTPSA (1 + t_down*q)/n
   end
   F9 = dens*q
-  F8 = @FastGTPSA (t_down*F9 + dens)/9
-  F7 = @FastGTPSA (t_down*F8 + dens)/8
-  F6 = @FastGTPSA (t_down*F7 + dens)/7
-  F5 = @FastGTPSA (t_down*F6 + dens)/6
-  F4 = @FastGTPSA (t_down*F5 + dens)/5
-  F3 = @FastGTPSA (t_down*F4 + dens)/4
-  F2 = @FastGTPSA (t_down*F3 + dens)/3
-  F1 = @FastGTPSA (t_down*F2 + dens)/2
-  F0 = @FastGTPSA t_down*F1 + dens
+  F8 = @FastTPSA (t_down*F9 + dens)/9
+  F7 = @FastTPSA (t_down*F8 + dens)/8
+  F6 = @FastTPSA (t_down*F7 + dens)/7
+  F5 = @FastTPSA (t_down*F6 + dens)/6
+  F4 = @FastTPSA (t_down*F5 + dens)/5
+  F3 = @FastTPSA (t_down*F4 + dens)/4
+  F2 = @FastTPSA (t_down*F3 + dens)/3
+  F1 = @FastTPSA (t_down*F2 + dens)/2
+  F0 = @FastTPSA t_down*F1 + dens
   down = (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9)
   all(small) && return down, dens
 
   t_up = vifelse(small, 10*one(t), t)
-  G0 = @FastGTPSA (1 - dens)/t_up
-  G1 = @FastGTPSA (G0 - dens)/t_up
-  G2 = @FastGTPSA (2*G1 - dens)/t_up
-  G3 = @FastGTPSA (3*G2 - dens)/t_up
-  G4 = @FastGTPSA (4*G3 - dens)/t_up
-  G5 = @FastGTPSA (5*G4 - dens)/t_up
-  G6 = @FastGTPSA (6*G5 - dens)/t_up
-  G7 = @FastGTPSA (7*G6 - dens)/t_up
-  G8 = @FastGTPSA (8*G7 - dens)/t_up
-  G9 = @FastGTPSA (9*G8 - dens)/t_up
+  G0 = @FastTPSA (1 - dens)/t_up
+  G1 = @FastTPSA (G0 - dens)/t_up
+  G2 = @FastTPSA (2*G1 - dens)/t_up
+  G3 = @FastTPSA (3*G2 - dens)/t_up
+  G4 = @FastTPSA (4*G3 - dens)/t_up
+  G5 = @FastTPSA (5*G4 - dens)/t_up
+  G6 = @FastTPSA (6*G5 - dens)/t_up
+  G7 = @FastTPSA (7*G6 - dens)/t_up
+  G8 = @FastTPSA (8*G7 - dens)/t_up
+  G9 = @FastTPSA (9*G8 - dens)/t_up
   up = (G0, G1, G2, G3, G4, G5, G6, G7, G8, G9)
   return map((a, b) -> vifelse(small, a, b), down, up), dens
 end
