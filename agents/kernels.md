@@ -539,7 +539,11 @@ Forms (file: function; why; how a change shows):
   - Fluctuations (`beam_beam_fluctuations!`): the Gaussian model of `stochastic_radiation_field!`, field of
     the strong beam alone (the solenoid's can't be undone on the way from and to s = 0, cross terms
     neglected). One kick per step at its middle node, with ∫λ³ of the whole step: substeps of orders
-    >= 4 can be negative (negative variance). Beamstrahlung emits ~1 photon per crossing: the
+    >= 4 can be negative (negative variance). It is in the center of that kick, between the halves of
+    the spin rotation (Strang): second order for every `order`. After the kick (until Dec 28 2026) it
+    was first order: covariance of the final coordinates 5% off instead of 0.07% at order 2, 80 steps
+    (100 GeV electrons, angles ~1e-2). Tested without random numbers, by a backend whose
+    `gaussian_random` makes one kick at a time; the limit agrees with RK4 to 2e-7. Beamstrahlung emits ~1 photon per crossing: the
     variance is right, the tails are not.
   - Bassetti-Erskine loses digits near a round beam (second derivatives ~eps/r: 3e-12 at
     r = 5e-4; Float32 6e-4 at 1e-3), so below |r| = 1e-3 (Float32: 0.03) an expansion through r⁴ is

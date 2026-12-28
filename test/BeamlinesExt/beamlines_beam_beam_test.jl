@@ -1,6 +1,21 @@
 # Weak-strong beam-beam interaction (BeamBeamKick, src/kernels/beam_beam.jl)
 using Random
-using LinearAlgebra: eigen
+using LinearAlgebra: eigen, diag
+
+# In place of random numbers: only the k-th radiation kick acts, with the energy change dpz. Stores
+# the number of kicks and the standard deviation of the k-th
+mutable struct SinglePhoton <: KernelAbstractions.Backend
+  const k::Int
+  const dpz::Float64
+  n::Int
+  sigma::Float64
+end
+function BeamTracking.gaussian_random(b::SinglePhoton, sigma1::Float64, sigma2::Float64)
+  b.n += 1
+  b.n == b.k || return 0.0, 0.0
+  b.sigma = sigma1
+  return b.dpz, 0.0
+end
 
 @testset "Beam-beam" begin
   proton = Species("proton")
@@ -339,6 +354,58 @@ using LinearAlgebra: eigen
     f(rad_fluctuations) = (b = Bunch(reshape(v0[2,:] + @vars(D1), 1, 6); species=electron, p_over_q_ref=R(electron, E));
                            track!(b, BeamBeam(; rad_fluctuations, p...); notify=false).coords.v)
     @test all(normTPS.(f(true) - f(false)) .== 0)
+    # A batch of lengths of the strong beam
+    ele = BeamBeam(; rad_fluctuations=true, p..., sigma_z_strong=BatchParam([0.01, 0.02]))
+    b = track_bb(v0[1:2,:], ele; species=electron, E)
+    @test all(==(STATE_ALIVE), b.coords.state)
+  end
+
+  @testset "Order of convergence of the radiation fluctuations" begin
+    # The covariance matrix of (v, q) from the fluctuations, to first order in their variances and
+    # without random numbers: the sum over the kicks of σ_k^2*g_k*g_k', g_k the derivative of the
+    # final coordinates with respect to the energy change in the k-th. Of second order in the step
+    # for every order of the integrator
+    function fluctuation_covariance(order, n_steps; E, n_particles, Ksol, damping)
+      q, mc2 = chargeof(electron), massof(electron)
+      p_over_q_ref = R(electron, E)
+      coeff = n_particles*q/(4pi*BeamTracking.EPS_0*C_LIGHT)/p_over_q_ref
+      h = isnothing(Ksol) ? nothing : -Ksol*p_over_q_ref/(2*R(electron, strong.E_strong))
+      cov = covariance(strong)
+      size_x = (cov[1,1], 2*cov[1,2], cov[2,2])
+      size_y = (cov[3,3], 2*cov[3,4], cov[4,4])
+      nodes = map(collect, BeamTracking.beam_beam_nodes(Val(order), Val(n_steps)))
+      function final(k, dpz)
+        photon = SinglePhoton(k, dpz, 0, 0.0)
+        coords = Coords([STATE_ALIVE], v0[2:2,:], [1.0 0 0 0], nothing, ())
+        BeamTracking.beam_beam!(1, coords, damping ? (q, mc2, E) : nothing, (photon, q, mc2, E),
+          mc2/sqrt(E^2 - mc2^2), gyromagnetic_anomaly(electron), Ksol, h, coeff, size_x, nothing,
+          size_y, strong.sigma_z_strong, nodes...)
+        coords.state[1] == STATE_ALIVE && photon.n == n_steps ||
+          error("lost, or not one radiation kick per step")
+        return [vec(coords.v); vec(coords.q)], photon.sigma
+      end
+      return sum(1:n_steps) do k
+        (u1, sigma), (u2, _) = final(k, 1e-4), final(k, -1e-4)
+        g = (u1 - u2)/2e-4
+        sigma^2*g*g'
+      end
+    end
+    # High energy with damping, also in a solenoid, and low energy (the mass and the spin)
+    for kw in ((; E=100e9, n_particles=2e15, Ksol=nothing, damping=true),
+               (; E=100e9, n_particles=2e15, Ksol=0.005, damping=true),
+               (; E=1e9, n_particles=2e13, Ksol=0.8, damping=false))
+      ref = (4*fluctuation_covariance(2, 160; kw...) - fluctuation_covariance(2, 80; kw...))/3
+      scale = sqrt.(diag(ref))
+      for (order, n) in ((2, 20), (4, 10), (8, 10))
+        err1, err2 = map((n, 2n)) do m
+          abs.(fluctuation_covariance(order, m; kw...) - ref)./(scale*scale')
+        end
+        # The orbit, and the spin (also its correlations with the orbit)
+        for part in ((1:6, 1:6), (7:10, 1:10))
+          @test log2(maximum(err1[part...])/maximum(err2[part...])) > 1.9
+        end
+      end
+    end
   end
 
   @testset "Number types, lanes, launch" begin

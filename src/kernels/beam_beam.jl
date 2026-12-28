@@ -94,7 +94,7 @@ to it), of second order kicks at the nodes of `beam_beam_nodes`.
   # Drift-kick-drift substeps, the drifts between two kicks merged into one
   enter_light_cone!(i, coords, tilde_m, a, Ksol, zeta[1]*sigma_z)
   for k in 1:n
-    beam_beam_kick!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z))
+    beam_beam_kick!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z), !(w3[k] == 0))
     if k < n
       light_cone_drift!(i, coords, tilde_m, a, Ksol, (zeta[k+1] - zeta[k])*sigma_z)
     end
@@ -240,8 +240,10 @@ end
 
 # Kick of the strong beam on the plane ζ (eq. 12), with its spin rotation and radiation damping.
 # w, w2: integrals of λ(-2ζ) and of its square over the substep. x, y and Z do not change, so its
-# field is the same in all parts
-@makekernel fastgtpsa=true function beam_beam_kick!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta, w, w2, w3)
+# field is the same in all parts. The radiation fluctuations of the whole step (w3) are in the
+# center of its `middle` kick: after the kick, with which they do not commute, they would be of
+# first order only
+@makekernel fastgtpsa=true function beam_beam_kick!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta, w, w2, w3, middle)
   v = coords.v
   # The strong beam at the place where the particle meets this plane (hourglass effect)
   s = zeta + v[i,ZI]/2
@@ -302,7 +304,17 @@ end
     beam_beam_damping!(i, coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, s)
   end
 
-  if isnothing(coords.q)
+  if !isnothing(photon_params) && middle
+    light_cone_kick!(i, coords, dpx/2, dpy/2, dP/2)
+    if !isnothing(coords.q)
+      beam_beam_spin!(i, coords, tilde_m, a, Ksol, ex, ey, es, bx, by, w/2)
+    end
+    beam_beam_fluctuations!(i, coords, photon_params, tilde_m, Ksol, ex, ey, es, bx, by, w3)
+    if !isnothing(coords.q)
+      beam_beam_spin!(i, coords, tilde_m, a, Ksol, ex, ey, es, bx, by, w/2)
+    end
+    light_cone_kick!(i, coords, dpx/2, dpy/2, dP/2)
+  elseif isnothing(coords.q)
     light_cone_kick!(i, coords, dpx, dpy, dP)
   else
     light_cone_kick!(i, coords, dpx/2, dpy/2, dP/2)
@@ -312,12 +324,6 @@ end
 
   if !isnothing(radiation_params)
     beam_beam_damping!(i, coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, -s)
-  end
-  if !isnothing(photon_params)
-    # (one kick per step)
-    if !(w3 == 0)
-      beam_beam_fluctuations!(i, coords, photon_params, tilde_m, Ksol, ex, ey, es, bx, by, w3)
-    end
   end
 end
 
