@@ -129,8 +129,8 @@ end
     ps = vifelse(good_momenta, ps, P_1)
     E = P + half_diff
     rel_p = sqrt(ps*ps + pt2)
-    # |p| - 1 = (P - 1) - (P - ps) + (|p| - ps), without the rounding error of |p|
-    pz = v[i,PZI] - half_diff + pt2/(rel_p + ps)
+    # Eq. (21d) is E - 1 = P - 1 + half_diff, and E - |p| = tilde_m^2/(E + |p|)
+    pz = v[i,PZI] + half_diff - tilde_m*tilde_m/(E + rel_p)
   end end
   return px_k, py_k, pt2, P, ps, E, rel_p, pz, half_diff, alive
 end
