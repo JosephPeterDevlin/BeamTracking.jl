@@ -170,7 +170,7 @@ end
 # ∫_0^1 v^l*W(r*v)*E(v) dv through r^4, W(h) = Σ w[k+1]*h^k. In E(v) = exp(-v*t)*Σ e_k*(r*v)^k,
 # e_1 = v*d, e_2 = -v*t + (v*d)^2/2, ...
 @inline function _round_integral(w, F, t, d, r, l)
-  @FastGTPSA @inbounds begin
+  @inbounds @FastGTPSA begin
     d2 = d*d
     c22 = d2/2
     c33 = d2*d/6
@@ -289,7 +289,7 @@ end
 
 # ∫_0^1 v^l*W(h^2)*E(v) dv through r^N, W = 1 + w2*h^2 + w4*h^4, D ~ r
 @inline function _coupled_round_integral(w2, w4, F, t, D, r2, l, ::Val{N}) where {N}
-  @FastGTPSA @inbounds begin
+  @inbounds @FastGTPSA begin
     D2 = D*D
     J = F[l+1] + D*F[l+3] + r2*(w2*F[l+3] - t*F[l+4]) + D2/2*F[l+5]
     if N >= 3

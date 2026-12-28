@@ -91,6 +91,7 @@ to it), of second order kicks at the nodes of `beam_beam_nodes`.
 """
 @makekernel fastgtpsa=true function beam_beam!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
   n = length(zeta)
+  # Drift-kick-drift substeps, the drifts between two kicks merged into one
   enter_light_cone!(i, coords, tilde_m, a, Ksol, zeta[1]*sigma_z)
   for k in 1:n
     beam_beam_kick!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z))

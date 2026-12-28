@@ -260,7 +260,10 @@ using LinearAlgebra: eigen
     round_beam = merge(strong, (; sigma_y_strong=2e-3, beta_y_strong=0.2))
     # Coupled, and round at s = 0 but with coupling elsewhere
     coupled_round = with_covariance(round_beam, (M = [1 0 0 0; 0 1 0.5 0; 0 0 1 0; 0.5 0 0 1]; M*covariance(merge(round_beam, (; alpha_y_strong=0.3)))*M'))
-    for p in (strong, round_beam, coupled, coupled_round), order in (2, 4), kw in ((;), (; Ksol=0.8))
+    # Round everywhere: only the expansions about a round beam
+    round_all_s = merge(round_beam, (; alpha_y_strong=0.3))
+    round_all_s_cov = with_covariance(round_all_s, covariance(round_all_s))
+    for p in (strong, round_beam, round_all_s, coupled, coupled_round, round_all_s_cov), order in (2, 4), kw in ((;), (; Ksol=0.8))
       ele = BeamBeam(; tracking_method=BeamBeamKick(; order, n_steps=2), kw..., p...)
       f(x) = vec(track_one(x, ele))
       function track_one(x, ele)
