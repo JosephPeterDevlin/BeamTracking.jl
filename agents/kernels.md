@@ -577,9 +577,12 @@ Forms (file: function; why; how a change shows):
   - Nodes (`beam_beam_nodes`): u = erf(√(2/c) ζ), c = order + 1 (the paper). The global error ~ ∫λ (dζ/du)^p dζ
     is finite for c > p only: below, the order drops to ~c (measured: order 4, slopes 2.5, 3.4, 3.7, 4.0
     for c = 2.5, 3.55, 4, 5). With few steps a smaller c is better (orders 8, 10: ~5x for c = 0.71(p+1)),
-    with a large crossing angle much smaller (FCC-ee Z). The kicks are at the centroid of λ in the
-    substep instead of its center in u (the paper): error at order 4, 10 steps 1.2-2.1x smaller for
-    8 machines, the same for FCC-ee Z; at 20 steps up to 3x larger for some (errors < 1e-6 sigma).
+    with a large crossing angle much smaller (FCC-ee Z). The drifts go to the center of the
+    substep in u (`zeta`, the method, the paper); the centroid of λ in the substep (`zeta_c`) is only where
+    the kick, an integral over ζ at constant x, y, Z, takes the field (maintainer: the splitting must not
+    depend on the quadrature). The solenoid damping around a kick (`s_kick`) uses `zeta`, where the
+    drifts take the particle. With the drifts to the centroid as well (Dec 22-29 2026) the errors
+    were ~2x smaller at order 2 (limit and order the same), the same for FCC-ee Z.
   - Fluctuations (`beam_beam_fluctuations!`): the Gaussian model of `stochastic_radiation_field!`, field of
     the strong beam alone (the solenoid's can't be undone on the way from and to s = 0, cross terms
     neglected). One kick per step at its middle node, with ∫λ³ of the whole step: substeps of orders

@@ -58,6 +58,7 @@ end
   v = coords.v
 
   # Recurring variables
+  tilde_m2 = tilde_m*tilde_m
   rel_p = 1 + v[i,PZI]
   rel_p2 = rel_p*rel_p
   px_k = v[i,PXI] + v[i,YI] * ks / 2
@@ -77,14 +78,15 @@ end
   cm_over_ks = arg*L/pr*one_cos_norm(arg)
   cm_times_ks = ks*ks*cm_over_ks
   cp = 2 - ks*cm_over_ks
+
   # Temporaries
   x_0 = v[i,XI]
   px_0 = v[i,PXI]
   y_0 = v[i,YI]
 
   new_z = v[i,ZI] - rel_p * L * (pt2 - v[i,PZI] * (2 + v[i,PZI]) / gamsqr_0) /
-                ( beta_0 * sqrt(rel_p2 + tilde_m*tilde_m) * pr * (beta_0 * 
-                sqrt(rel_p2 + tilde_m*tilde_m) + pr) )
+                ( beta_0 * sqrt(rel_p2 + tilde_m2) * pr * (beta_0 * 
+                sqrt(rel_p2 + tilde_m2) + pr) )
   new_x = cp * x_0 / 2 + s_over_ks * (px_0 + y_0 * ks / 2) + cm_over_ks * v[i,PYI]
   new_px = s * (v[i,PYI] / 2 - x_0 * ks / 4) + cp * px_0 / 2 - cm_times_ks * y_0 / 4
   new_y = s_over_ks * (v[i,PYI] - x_0 * ks / 2) + cp * y_0 / 2 - cm_over_ks * px_0
