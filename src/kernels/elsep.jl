@@ -114,7 +114,7 @@ end
 
 
 @makekernel fasttpsa=true function deterministic_radiation_elsep!(i, coords::Coords, beta_0, tilde_m, q, mc2, E_ref, kE, L)
-  e_vec = (c_light(eltype(coords.v))*kE, 0, 0)
+  e_vec = (kE, 0, 0)
   phi = -kE*coords.v[i,XI]
 
   mad_to_bmad!(i, coords, beta_0, tilde_m, phi)
@@ -128,7 +128,7 @@ end
     rotation!(i, coords, w, 0)
   end
 
-  e_vec = (c_light(eltype(coords.v))*kE, 0, 0)
+  e_vec = (kE, 0, 0)
   phi = -kE*coords.v[i,XI]
   tilde_m = mc2/E_ref # ultrarelativistic approximation
 

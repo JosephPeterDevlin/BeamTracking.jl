@@ -696,10 +696,10 @@ function implicit_fields(x, y, s, t, g, potential_and_jac::U, potential_params, 
       dphi_dt, dax_dt, day_dt, daz_dt = derivatives[4], derivatives[8], derivatives[12], derivatives[16]
     end
   
-    # Both E and B are normalized by p_over_q_ref
-    ex =  -dphi_dx - dax_dt
-    ey =  -dphi_dy - day_dt
-    ez = (-dphi_ds - daz_dt)/h
+    # E is normalized by p_over_q_ref*c, B by p_over_q_ref
+    ex = (-dphi_dx - dax_dt)/c_light(typeof(p_over_q_ref))
+    ey = (-dphi_dy - day_dt)/c_light(typeof(p_over_q_ref))
+    ez = (-dphi_ds - daz_dt)/h/c_light(typeof(p_over_q_ref))
 
     bx = (daz_dy - day_ds)/h
     by = (dax_ds - daz_dx)/h

@@ -344,9 +344,8 @@ end
 # Spin rotation in the field of the strong beam (that of the solenoid is in light_cone_transverse!)
 @makekernel fasttpsa=true function beam_beam_spin!(i, coords::Coords, tilde_m, a, Ksol, ex, ey, es, bx, by, w)
   v = coords.v
-  c = c_light(eltype(v))
   bs = zero(bx)
-  e_vec = (c*ex, c*ey, c*es)
+  e_vec = (ex, ey, es)
   b_vec = (bx, by, bs)
   pz_lc = v[i,PZI]
   ax, ay, ps, P = from_light_cone!(i, coords, tilde_m, Ksol)
@@ -378,8 +377,7 @@ end
 # -s after it replace one by the other (a negative length undoes the damping)
 @makekernel fasttpsa=true function beam_beam_damping!(i, coords::Coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w, w2, s_sol)
   q, mc2, E_ref = radiation_params
-  c = c_light(eltype(coords.v))
-  e_vec = (c*ex, c*ey, c*es)
+  e_vec = (ex, ey, es)
   zero_0 = zero(bx)
   ax, ay, ps, P = from_light_cone!(i, coords, tilde_m, Ksol)
   if isnothing(Ksol)
@@ -400,9 +398,8 @@ end
 # undone on the way from and to s = 0)
 @makekernel fasttpsa=true function beam_beam_fluctuations!(i, coords::Coords, photon_params, tilde_m, Ksol, ex, ey, es, bx, by, w3)
   backend, q, mc2, E_ref = photon_params
-  c = c_light(eltype(coords.v))
   ax, ay, ps, P = from_light_cone!(i, coords, tilde_m, Ksol)
-  stochastic_radiation_field!(i, coords, backend, q, mc2, E_ref, 0, ax, ay, (c*ex, c*ey, c*es),
+  stochastic_radiation_field!(i, coords, backend, q, mc2, E_ref, 0, ax, ay, (ex, ey, es),
                               (bx, by, zero(bx)), ps*w3/P)
   to_light_cone!(i, coords, tilde_m, Ksol)
 end

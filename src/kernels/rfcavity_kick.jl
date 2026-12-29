@@ -160,14 +160,15 @@ function omega_cavity(i, coords::Coords, a, beta_0, tilde_m, omega, sin_phi0, co
     c = cos_phi0*cos_t - sin_phi0*sin_t
     r2 = v[i,XI]*v[i,XI] + v[i,YI]*v[i,YI]
     denom = omega*tilde_m*tilde_m/(c_light(eltype(coords.v))*c_light(eltype(coords.v)))
-    coeff = E0_normalized*omega/(2*c_light(eltype(coords.v)))*c
+    E0_over_c = E0_normalized/c_light(eltype(coords.v)) # (E is normalized by p_over_q_ref*c)
+    coeff = E0_over_c*omega/(2*c_light(eltype(coords.v)))*c
 
     ex = coeff/beta_0*v[i,XI]
     ey = coeff/beta_0*v[i,YI]
-    ez = E0_normalized*(1 + omega*r2*denom/4)*s
+    ez = E0_over_c*(1 + omega*r2*denom/4)*s
     e_vec = (ex, ey, ez)
-    bx = -coeff/c_light(eltype(coords.v))*v[i,YI]
-    by =  coeff/c_light(eltype(coords.v))*v[i,XI]
+    bx = -coeff*v[i,YI]
+    by =  coeff*v[i,XI]
     bz = zero(bx)
     b_vec = (bx, by, bz)
     if length(mm) > 0 && mm[1] == 0

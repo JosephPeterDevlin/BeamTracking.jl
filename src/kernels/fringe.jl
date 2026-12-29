@@ -343,7 +343,7 @@ function electric_edge!(i, coords::Coords, a, tilde_m, kE, w, w_inv, ::Val{sgn})
 
       beta_0 = 1/sqrt(1 + tilde_m*tilde_m)
       phi = -kE*coords.v[i,XI]
-      e_vec = (0, 0, -sgn*c_light(eltype(coords.v))*phi)
+      e_vec = (0, 0, -sgn*phi)
 
       if sgn > 0
         rotate_spin_field!(i, coords, a, 0, tilde_m, 0, 0, e_vec, (0, 0, 0), one_half(eltype(coords.v)))

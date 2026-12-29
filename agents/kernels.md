@@ -180,8 +180,14 @@ Forms (file: function; why; how a change shows):
   coordinates bitwise unchanged. SciBmad's `track` already passed a Float64 `t_ref`. The error
   no longer accumulates, but the kernels still evaluate time functions at the Float32 rounding of
   the time (up to 6e-8 s at 1.28 s, 1e5 ESR turns: 0.04 rad at 100 kHz).
+- Fields of the spin and radiation functions (`omega_field`, `rotate_spin_field!`,
+  `radiation_field`, `deterministic_radiation_field!`, `stochastic_radiation_field!`): `b_vec` is
+  B/p_over_q_ref and `e_vec` is E/(p_over_q_ref*c), both in 1/m (until Dec 28 2026 E/p_over_q_ref,
+  which most callers got by multiplying by c, for the functions to divide by it). A caller that
+  forgets the 1/c is wrong by 3e8 without an error. The fields and potentials given by users (RK4,
+  Implicit) are still normalized by p_over_q_ref only; `implicit_fields` divides E by c.
 - Constants and thresholds of the number type in helpers (`_sincos_quaternion`, `c_light`,
-  `one_half`, `float_type`, `compute_time`, `beta_gamma_to_v`, `radiation_field`) take
+  `one_half`, `float_type`, `compute_time`, `beta_gamma_to_v`) take
   `base_type(eltype(T))`, like the kernels' `base_type(eltype(V))`: `eltype` of a `SIMD.Vec` is its
   lane type, and `base_type` the value type of a Dual, recursively (Dec 15 2026;
   `ForwardDiff.valtype` before, which left a nested Dual of Float32, e.g. for second derivatives, on

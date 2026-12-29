@@ -56,34 +56,27 @@ end
 
 
 """ 
-Returns the perpendicular component of e_vec divided by the speed of light plus
-the cross product of beta and b_vec.
+Returns the perpendicular component of e_vec plus the cross product of beta and
+b_vec, with e_vec normalized as `e_field * q / (P_ref * c)` and b_vec as
+`b_field * q / P_ref`.
 """
-@inline @generated function radiation_field(e_vec::V, b_vec, beta) where {V}
-  T = base_type(eltype(V.parameters[1]))
-  if T == Float16 || T == Float32
-    coeff = T(1/C_LIGHT)
-  else
-    coeff = 1/C_LIGHT
-  end
-  return quote
-    @inbounds begin @FastTPSA begin
-      e_dot_beta = e_vec[1]*beta[1] + e_vec[2]*beta[2] + e_vec[3]*beta[3]
-      e_perp_x = e_vec[1] - e_dot_beta*beta[1]
-      e_perp_y = e_vec[2] - e_dot_beta*beta[2]
-      e_perp_z = e_vec[3] - e_dot_beta*beta[3]
+@inline function radiation_field(e_vec, b_vec, beta)
+  @inbounds begin @FastTPSA begin
+    e_dot_beta = e_vec[1]*beta[1] + e_vec[2]*beta[2] + e_vec[3]*beta[3]
+    e_perp_x = e_vec[1] - e_dot_beta*beta[1]
+    e_perp_y = e_vec[2] - e_dot_beta*beta[2]
+    e_perp_z = e_vec[3] - e_dot_beta*beta[3]
 
-      beta_cross_b_x = beta[2]*b_vec[3] - beta[3]*b_vec[2]
-      beta_cross_b_y = beta[3]*b_vec[1] - beta[1]*b_vec[3]
-      beta_cross_b_z = beta[1]*b_vec[2] - beta[2]*b_vec[1]
+    beta_cross_b_x = beta[2]*b_vec[3] - beta[3]*b_vec[2]
+    beta_cross_b_y = beta[3]*b_vec[1] - beta[1]*b_vec[3]
+    beta_cross_b_z = beta[1]*b_vec[2] - beta[2]*b_vec[1]
 
-      field_x = e_perp_x * $coeff + beta_cross_b_x
-      field_y = e_perp_y * $coeff + beta_cross_b_y
-      field_z = e_perp_z * $coeff + beta_cross_b_z
+    field_x = e_perp_x + beta_cross_b_x
+    field_y = e_perp_y + beta_cross_b_y
+    field_z = e_perp_z + beta_cross_b_z
 
-      return (field_x, field_y, field_z)
-    end end
-  end
+    return (field_x, field_y, field_z)
+  end end
 end
 
 

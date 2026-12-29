@@ -219,7 +219,7 @@ end
   # 
 
   if !isnothing(coords.q)
-    e_field = (0, 0, dE * c_light(eltype(coords.v)) / P0c)
+    e_field = (0, 0, dE / P0c)
     b_field = (0, 0, 0)
     a_potential = 0
     g_bend = 0
@@ -291,7 +291,7 @@ edge = +1 => entering, edge = -1 => exiting
   # Spin
 
   if !isnothing(coords.q)
-    f = -edge * ez_field * c_light(eltype(coords.v)) / (4 * P0c)
+    f = -edge * ez_field / (4 * P0c)
     e_field = (f*v[i,XI], f*v[i,YI], 0)
     b_field = (0, 0, 0)
     a_potential = 0

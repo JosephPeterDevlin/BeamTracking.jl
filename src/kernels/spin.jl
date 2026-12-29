@@ -66,7 +66,7 @@ This function computes the integrated spin-precession vector using the fields.
 - `g`                  Reference bend strength 1/radius when in a bend element.
 - `tilde_m             Normalized mass `mass / P0c`
 - `ax`, `ay`           Transverse vector potential components.
-- `e_vec`              Normalized electric field `e_field * q / P_ref`
+- `e_vec`              Normalized electric field `e_field * q / (P_ref * c)`
 - `b_vec`              Normalized magnetic field `b_field * q / P_ref`
 - `include_curvature`  If true, include the curvature term in the spin precession.
 
@@ -95,7 +95,7 @@ function omega_field(i, coords::Coords, a, g, tilde_m, ax, ay, e_vec, b_vec, ::V
     coeff = -(1 + g*v[i,XI])/pl
     coeff1 = coeff * (1 + a*gamma)
     coeff2 = coeff * (1 + a)
-    coeff3 = -coeff * beta * gamma * (a + 1/(1+gamma))/c_light(eltype(coords.v))
+    coeff3 = -coeff * beta * gamma * (a + 1/(1+gamma))
 
     betax = px / rel_p
     betay = py / rel_p
