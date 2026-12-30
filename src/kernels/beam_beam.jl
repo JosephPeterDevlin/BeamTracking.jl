@@ -58,7 +58,7 @@ from -∞ to ∞. Requires a scheme with all its substeps inside the step.
     if 2*j - 1 == length(ws)
       # (the ends of the step)
       x_1, x_2 = sqrt(3*(order + 1)) .* (xi(big(step - 1)/n_steps), xi(big(step)/n_steps))
-      push!(w3, SpecialFunctions.erf(x_1, x_2)*sqrt(pi/6)/2/(2*pi)^(3/2))
+      push!(w3, SpecialFunctions.erf(x_1, x_2)/(8*pi*sqrt(3)))
     else
       push!(w3, 0.0)
     end
