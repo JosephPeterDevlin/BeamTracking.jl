@@ -577,12 +577,14 @@ Forms (file: function; why; how a change shows):
   - Nodes (`beam_beam_nodes`): u = erf(√(2/c) ζ), c = order + 1 (the paper). The global error ~ ∫λ (dζ/du)^p dζ
     is finite for c > p only: below, the order drops to ~c (measured: order 4, slopes 2.5, 3.4, 3.7, 4.0
     for c = 2.5, 3.55, 4, 5). With few steps a smaller c is better (orders 8, 10: ~5x for c = 0.71(p+1)),
-    with a large crossing angle much smaller (FCC-ee Z). The drifts go to the center of the
-    substep in u (`zeta`, the method, the paper); the centroid of λ in the substep (`zeta_c`) is only where
-    the kick, an integral over ζ at constant x, y, Z, takes the field (maintainer: the splitting must not
-    depend on the quadrature). The solenoid damping around a kick (`s_kick`) uses `zeta`, where the
-    drifts take the particle. With the drifts to the centroid as well (Dec 22-29 2026) the errors
-    were ~2x smaller at order 2 (limit and order the same), the same for FCC-ee Z.
+    with a large crossing angle much smaller (FCC-ee Z). The kicks (drifts and
+    field) are at the centroid of λ in the substep instead of its center in u (the paper). The order is
+    the same for every position that is (1) O(h²) from the center (local error O(h³)) and (2) the same
+    for the substep backward (symmetric map, only odd powers of h in its logarithm, which the weights
+    cancel). Rms errors (Dec 30 2026, no radiation), centroid / center: order 2, 20 steps 4.4e-6 /
+    7.3e-6 (test beam), 5.8e-4 / 1.2e-3 (EIC-like), 1.8e-5 / 3.5e-5 (HL-LHC-like), the same for FCC-ee
+    Z; order 4 ~2x smaller with 8 steps, with 32 up to 2x larger for some (errors < 2e-9). Drifts to
+    the center with the field at the centroid (Dec 29 2026) were no better than the center for both.
   - Fluctuations (`beam_beam_fluctuations!`): the Gaussian model of `stochastic_radiation_field!`, field of
     the strong beam alone (the solenoid's can't be undone on the way from and to s = 0, cross terms
     neglected). One kick per step at its middle node, with ∫λ³ of the whole step: substeps of orders

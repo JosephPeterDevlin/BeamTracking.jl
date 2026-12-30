@@ -21,14 +21,14 @@
 # those of a particle lost there).
 
 """
-    beam_beam_nodes(Val(order), Val(n_steps)) -> (zeta, zeta_c, w, w2, w3)
+    beam_beam_nodes(Val(order), Val(n_steps)) -> (zeta, w, w2, w3)
 
 The kicks of the integration through a Gaussian strong beam of rms length 1: the position `zeta`
-of each kick, the center of its substep in u, the centroid `zeta_c` of the density λ(-2ζ) in the
-substep, the integrals of λ(-2ζ) (`w`) and of its square (`w2`) over the substep, and of its cube
-over the whole step at the middle kick of the step, 0 at the others (`w3`, for the variance of the
-radiation: substeps of the higher orders are negative). The steps are uniform in
-u = erf(√(2/(order + 1))*ζ) in (-1, 1) (eq. 18), which takes ζ from -∞ to ∞. Requires a scheme with all its substeps inside the step.
+of each kick, the centroid of the density λ(-2ζ) in its substep, the integrals of λ(-2ζ) (`w`) and
+of its square (`w2`) over the substep, and of its cube over the whole step at the middle kick of the
+step, 0 at the others (`w3`, for the variance of the radiation: substeps of the higher orders are
+negative). The steps are uniform in u = erf(√(2/(order + 1))*ζ) in (-1, 1) (eq. 18), which takes ζ
+from -∞ to ∞. Requires a scheme with all its substeps inside the step.
 """
 @generated function beam_beam_nodes(::Val{order}, ::Val{n_steps}) where {order,n_steps}
   if order == 2
@@ -44,17 +44,16 @@ u = erf(√(2/(order + 1))*ζ) in (-1, 1) (eq. 18), which takes ζ from -∞ to 
   # (precise also near its ends)
   xi(f) = f < 1/2 ? -SpecialFunctions.erfcinv(Float64(2*f)) :
                      SpecialFunctions.erfcinv(Float64(2*(1 - f)))
-  zeta, zeta_c, w, w2, w3 = Float64[], Float64[], Float64[], Float64[], Float64[]
+  zeta, w, w2, w3 = Float64[], Float64[], Float64[], Float64[]
   for step in 1:n_steps, j in eachindex(ws)
     f_1 = (step - 1 + sum(big, ws[1:j-1]; init=big(0.0)))/n_steps
     f_2 = j == length(ws) ? big(step)/n_steps : (step - 1 + sum(big, ws[1:j]))/n_steps
     xi_1, xi_2 = xi(f_1), xi(f_2)
-    push!(zeta, sqrt((order + 1)/2)*xi((f_1 + f_2)/2))
     push!(w, SpecialFunctions.erf(sqrt(order + 1)*xi_1, sqrt(order + 1)*xi_2)/4) # (eq. 16)
-    # ∫ζ*λ(-2ζ)dζ/w: with the field there the kick, an integral over ζ at constant x, y and Z, is
-    # exact for a U that is linear in ζ. The same for the substep backward, so the map of a substep
-    # stays symmetric (of even order)
-    push!(zeta_c, (exp(-(order + 1)*big(xi_1)^2) - exp(-(order + 1)*big(xi_2)^2))/(4*sqrt(2*big(pi))*w[end]))
+    # ∫ζ*λ(-2ζ)dζ/w: exact for a force that is linear in ζ, unlike the center of the substep in u
+    # (the paper). The same for the substep backward, so the map of a substep stays symmetric (of
+    # even order) and the composition keeps its order
+    push!(zeta, (exp(-(order + 1)*big(xi_1)^2) - exp(-(order + 1)*big(xi_2)^2))/(4*sqrt(2*big(pi))*w[end]))
     push!(w2, SpecialFunctions.erf(sqrt(2*(order + 1))*xi_1, sqrt(2*(order + 1))*xi_2)/(8*sqrt(pi)))
     if 2*j - 1 == length(ws)
       # (the ends of the step)
@@ -65,12 +64,12 @@ u = erf(√(2/(order + 1))*ζ) in (-1, 1) (eq. 18), which takes ζ from -∞ to 
     end
   end
   N = length(zeta)
-  return :($(SVector{N}(zeta)), $(SVector{N}(zeta_c)), $(SVector{N}(w)), $(SVector{N}(w2)), $(SVector{N}(w3)))
+  return :($(SVector{N}(zeta)), $(SVector{N}(w)), $(SVector{N}(w2)), $(SVector{N}(w3)))
 end
 
 
 """
-    beam_beam!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, zeta_c, w, w2, w3)
+    beam_beam!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
 
 Thin map of the whole beam-beam interaction at the interaction point (from the plane s = 0 back
 to it), of second order kicks at the nodes of `beam_beam_nodes`.
@@ -90,14 +89,14 @@ to it), of second order kicks at the nodes of `beam_beam_nodes`.
                c_0 + c_1*s + c_2*s^2, in the solenoid c_0*C^2 + c_1*C*S + c_2*S^2 in its Larmor
                frame, C = cos(h*s), S = sin(h*s)/h
 - `sigma_z`:   Rms length of the strong beam
-- `zeta`, `zeta_c`, `w`, `w2`, `w3`: See `beam_beam_nodes`
+- `zeta`, `w`, `w2`, `w3`: See `beam_beam_nodes`
 """
-@makekernel fasttpsa=true function beam_beam!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, zeta_c, w, w2, w3)
+@makekernel fasttpsa=true function beam_beam!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, sigma_z, zeta, w, w2, w3)
   n = length(zeta)
   # Drift-kick-drift substeps, the drifts between two kicks merged into one
   enter_light_cone!(i, coords, tilde_m, a, Ksol, zeta[1]*sigma_z)
   for k in 1:n
-    beam_beam_kick!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta[k]*sigma_z, zeta_c[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z), !(w3[k] == 0))
+    beam_beam_kick!(i, coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta[k]*sigma_z, w[k], w2[k]/sigma_z, w3[k]/(sigma_z*sigma_z), !(w3[k] == 0))
     if k < n
       light_cone_drift!(i, coords, tilde_m, a, Ksol, (zeta[k+1] - zeta[k])*sigma_z)
     end
@@ -244,14 +243,14 @@ end
 
 
 # Kick of the strong beam on the plane ζ (eq. 12), with its spin rotation and radiation damping.
-# w, w2: integrals of λ(-2ζ) and of its square over the substep, zeta_c: the centroid of λ(-2ζ) in
-# it, for the integral of the field. x, y and Z do not change, so its field is the same in all parts. The radiation fluctuations of the whole step (w3) are in the
+# w, w2: integrals of λ(-2ζ) and of its square over the substep. x, y and Z do not change, so its
+# field is the same in all parts. The radiation fluctuations of the whole step (w3) are in the
 # center of its `middle` kick: after the kick, with which they do not commute, they would be of
 # first order only
-@makekernel fasttpsa=true function beam_beam_kick!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta, zeta_c, w, w2, w3, middle)
+@makekernel fasttpsa=true function beam_beam_kick!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta, w, w2, w3, middle)
   v = coords.v
-  # The strong beam at the place where the particle meets the centroid (hourglass effect)
-  s = zeta_c + v[i,ZI]/2
+  # The strong beam at the place where the particle meets this plane (hourglass effect)
+  s = zeta + v[i,ZI]/2
   if isnothing(h)
     x = v[i,XI]
     y = v[i,YI]
@@ -306,9 +305,7 @@ end
   dpy = 2*w*ey
   dP = w*es
   if !isnothing(radiation_params)
-    # The place of the kick, between the drifts
-    s_kick = zeta + v[i,ZI]/2
-    beam_beam_damping!(i, coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, s_kick)
+    beam_beam_damping!(i, coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, s)
   end
 
   if !isnothing(photon_params) && middle
@@ -330,7 +327,7 @@ end
   end
 
   if !isnothing(radiation_params)
-    beam_beam_damping!(i, coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, -s_kick)
+    beam_beam_damping!(i, coords, radiation_params, tilde_m, Ksol, ex, ey, es, bx, by, w/2, w2/2, -s)
   end
 end
 
