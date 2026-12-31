@@ -587,6 +587,34 @@ end
     @test moved(align).q ≈ whole.coords.q atol=1e-12
     @test !isapprox(moved((;)).v, whole.coords.v, atol=1e-5)
     @test !isapprox(moved((; align..., y_rot=-0.02)).v, whole.coords.v, atol=1e-6)
+    # The same with patches onto the axis of the solenoid (the strong beam's) and back, which need
+    # the offsets for that axis to go through the interaction point
+    function patched(theta, y_rot; dx=-0.5*sin(theta), dz=0.5*(1 - cos(theta)), Ksol=0.8)
+      b = new_bunch()
+      for ele in (Patch(; dx, dz, dy_rot=theta), Solenoid(; L=0.5, Ksol, fringe_at=Fringe.EntranceEnd),
+                  BeamBeam(; strong..., Ksol, y_rot),
+                  Solenoid(; L=0.5, Ksol, fringe_at=Fringe.ExitEnd), Patch(; dx, dz=-dz, dy_rot=-theta))
+        track!(b, ele; notify=false)
+      end
+      return b.coords
+    end
+    for theta in (0.025, -0.03)
+      align = (; y_rot=theta)
+      W = rotation(BeamTracking.rot_quaternion(0.0, theta, 0.0))
+      whole = new_bunch()
+      for (c, fringe_at) in ((-0.25, Fringe.EntranceEnd), (0.0, nothing), (0.25, Fringe.ExitEnd))
+        o = W*[0, 0, c] - [0, 0, c]
+        ele = c == 0 ? BeamBeam(; strong..., Ksol=0.8, align...) :
+              Solenoid(; L=0.5, Ksol=0.8, fringe_at, align..., x_offset=o[1], z_offset=o[3])
+        track!(whole, ele; notify=false)
+      end
+      @test patched(theta, 0.0).v ≈ whole.coords.v atol=1e-14
+      @test patched(theta, 0.0).q ≈ whole.coords.q atol=1e-13
+      @test !isapprox(patched(theta, 0.0; dx=0.0, dz=0.0).v, whole.coords.v, atol=1e-3)
+      @test !isapprox(patched(theta, theta).v, whole.coords.v, atol=1e-5)
+      # Without a field, the angle can be split between the patches and the strong beam
+      @test patched(theta/2, theta/2; Ksol=0.0).v ≈ patched(theta, 0.0; Ksol=0.0).v atol=1e-14
+    end
 
     @test_throws "zero length" track_bb(v0, BeamBeam(; L=1.0, strong...))
     @test_throws "only compatible with a solenoid" track_bb(v0, BeamBeam(; Kn1L=0.1, strong...))

@@ -573,6 +573,9 @@ Forms (file: function; why; how a change shows):
     solenoid in the element at all is closer (2e-3, 2e-4). With the field along the strong beam and
     nominal canonical momenta outside: 1e-4 (EIC electrons), 5e-5 (FCC-ee Z), from the field free
     transforms. FCC-ee Z needs ~100 steps of order 8 (20: 40% off, also without field).
+  - Patches onto the solenoid's axis and back (`dx = -L*sin(θ)`, `dz = ±L*(1 - cos(θ))`, `dy_rot = ±θ`,
+    `L` from patch to IP) equal moving the solenoids and the `BeamBeam` by `AlignmentParams` to
+    rounding (tested); without the offsets the orbit is off by ~2e-2 (L 0.5, 25 mrad).
   - Radiation (`beam_beam_damping!`, `beam_beam_fluctuations!`): the functions of `radiation.jl`, with
     pz instead of P - 1 around the call (`from_light_cone!`, `to_light_cone!`) and an effective length:
     ∫λ² dζ (damping) or ∫λ³ dζ (fluctuations) times ds/dζ = ps/P. With a solenoid the cross term ~∫λ goes
