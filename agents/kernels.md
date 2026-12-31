@@ -612,7 +612,7 @@ Forms (file: function; why; how a change shows):
     22 vs 74, `Vec{16}` 3.6 vs 74; that one is also NaN for y > ~26 (0*exp(-z²)). TPS: GTPSA's `wf`
     (called as `SpecialFunctions.erfcx(-iz)`, bitwise the same, so without depending on GTPSA) is 26-46x faster than the rational function (order 3: 0.9 vs 28 µs) and more accurate
     (coefficients against BigFloat, |z| 0.5 to 100: order 3 6e-16 vs 3e-14, order 6 1e-15 vs
-    1e-11).
+    1e-11). So the rational function never gets TPSs and is written without `@FastTPSA`.
   - `solenoid_spin!` is shared with `exact_solenoid!`, the scheme weights with the integrators.
 
 

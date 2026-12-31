@@ -44,24 +44,22 @@ end
     end)
   end
   return quote
-    @FastTPSA begin
-      # inv = 1/(L - iz)
-      l_plus = $L + y
-      l_minus = $L - y
-      den = 1/(l_plus*l_plus + x*x)
-      inv_re = l_plus*den
-      inv_im = x*den
-      Z_re = l_minus*inv_re - x*inv_im
-      Z_im = l_minus*inv_im + x*inv_re
-      p_re = $(a[end]) + 0*x
-      p_im = 0*x
-      $horner
-      # w = (2*p*inv + 1/√π)*inv
-      q_re = 2*(p_re*inv_re - p_im*inv_im) + $inv_sqrtpi
-      q_im = 2*(p_re*inv_im + p_im*inv_re)
-      w_re = q_re*inv_re - q_im*inv_im
-      w_im = q_re*inv_im + q_im*inv_re
-    end
+    # inv = 1/(L - iz)
+    l_plus = $L + y
+    l_minus = $L - y
+    den = 1/(l_plus*l_plus + x*x)
+    inv_re = l_plus*den
+    inv_im = x*den
+    Z_re = l_minus*inv_re - x*inv_im
+    Z_im = l_minus*inv_im + x*inv_re
+    p_re = $(a[end]) + 0*x
+    p_im = 0*x
+    $horner
+    # w = (2*p*inv + 1/√π)*inv
+    q_re = 2*(p_re*inv_re - p_im*inv_im) + $inv_sqrtpi
+    q_im = 2*(p_re*inv_im + p_im*inv_re)
+    w_re = q_re*inv_re - q_im*inv_im
+    w_im = q_re*inv_im + q_im*inv_re
     return w_re, w_im
   end
 end
