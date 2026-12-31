@@ -554,8 +554,11 @@ Forms (file: function; why; how a change shows):
   `beam_beam.jl`: with ζ = (s + ct)/2, K = (π² + tilde_m²)/(2P) + 2φ, exact in the solenoid. Checked
   against RK4 of the Lorentz force, Thomas-BMT and radiation reaction in the lab frame
   (`beamlines_beam_beam_test.jl`: v 2e-10, spin 1e-8, kicks ~1e-2), the field against quadrature.
-  - The strong beam: <x²>, <xy>, <y²> each quadratic in s, from the Twiss parameters (`size_xy` is
-    `nothing`) or `covariance_strong` (4x4, (x, dx/ds, y, dy/ds) with s of the weak beam). With <xy>,
+  - The strong beam: <x²>, <xy>, <y²> each quadratic in s, from `covariance_strong` (4x4, the only
+    input since Dec 31 2026), of (x, dx/ds, y, dy/ds) in the strong beam's own coordinates, turned by pi
+    about y: `strong_beam_sizes` changes the signs. `size_xy` is `nothing` if the coupling elements are
+    exactly zero, only decided for `AbstractFloat`s (zeros of TPSs and Duals can have derivatives;
+    time dependent and batched matrices always take the coupled path). With <xy>,
     `coupled_beam_derivatives` goes to the principal axes, U_xy from the invariance of U under rotations;
     these do not exist for a round beam, so near one it expands in the traceless part of the
     covariance, a polynomial with regular derivatives (rotating the uncoupled expansion instead
@@ -563,6 +566,13 @@ Forms (file: function; why; how a change shows):
   - The strong beam in the solenoid: the field does not couple its planes in its Larmor frame (turning by -h*s, h = half its
     k; canonical Twiss parameters at s = 0), sizes c_0 C² + c_1 C S + c_2 S². Against covariances
     transported by the linear motion (E_strong 0.3 GeV, Ksol 2): 3e-12, effect 3e-4.
+  - The solenoid field is along the strong beam also with `AlignmentParams`. Against RK4 of the Lorentz
+    force with the field along the nominal axis (strong beam straight, one particle, converged; 2 T,
+    full crossing angle as `y_rot`, small offset), relative to the kick: EIC protons 3e-5, EIC electrons
+    3e-3, FCC-ee Z 7e-4. The transverse field component left out dominates: for the latter two, no
+    solenoid in the element at all is closer (2e-3, 2e-4). With the field along the strong beam and
+    nominal canonical momenta outside: 1e-4 (EIC electrons), 5e-5 (FCC-ee Z), from the field free
+    transforms. FCC-ee Z needs ~100 steps of order 8 (20: 40% off, also without field).
   - Radiation (`beam_beam_damping!`, `beam_beam_fluctuations!`): the functions of `radiation.jl`, with
     pz instead of P - 1 around the call (`from_light_cone!`, `to_light_cone!`) and an effective length:
     ∫λ² dζ (damping) or ∫λ³ dζ (fluctuations) times ds/dζ = ps/P. With a solenoid the cross term ~∫λ goes
@@ -598,7 +608,7 @@ Forms (file: function; why; how a change shows):
     r = 5e-4; Float32 6e-4 at 1e-3), so below |r| = 1e-3 (Float32: 0.03) an expansion through r⁴ is
     used (3e-15). 24-point Gauss-Legendre quadrature is as accurate to 10 sigma, but 3e-9 off at 15
     and slower with SIMD (`Vec{8}`: 85 vs 53 ns per particle).
-  - Exactly round (r == 0 in all lanes: equal sizes, β and α, `size_xy` nothing): the closed form
+  - Exactly round (r == 0 in all lanes: equal blocks of x and y, `size_xy` nothing): the closed form
     (`_gaussian_beam_exactly_round`), not for TPSs and Duals, whose r can be 0 with derivatives. The
     recursion of `_exp_moments` multiplies by `inv(T(n))` instead of dividing by n. Per
     kick (M2, Float64, 20,000 particles): round 54 -> 18 ns, sizes 0.01% apart 54 -> 46, elliptical

@@ -13,9 +13,10 @@
   bbp = ele.beambeamparams
   isnothing(bbp) && return kc
   isnullspecies(bbp.species_strong) && error("The BeamBeamParams of the element have no species_strong set")
+  isnothing(bbp.covariance_strong) && error("The BeamBeamParams of the element have no covariance_strong set")
   # (comparisons of time dependent sizes are false)
   bbp.sigma_z_strong <= 0 && error("sigma_z_strong of BeamBeamParams must be > 0")
-  size_x, size_xy, size_y = strong_beam_sizes(bbp, bbp.covariance_strong)
+  size_x, size_xy, size_y = strong_beam_sizes(bbp.covariance_strong)
 
   # The solenoid that the interaction is in
   if isnothing(ele.bmultipoleparams)
@@ -25,8 +26,8 @@
     bm = ele.bmultipoleparams
     length(bm.order) == 1 && first(bm.order) == 0 || error("BeamBeamKick is only compatible with a solenoid in the BMultipoleParams")
     !first(bm.integrated) || error("BeamBeamKick is thin: set Ksol or Bsol of the solenoid instead of the integrated strength")
-    # (the alignment transforms are those of a field free region)
-    isnothing(ele.alignmentparams) || error("BeamBeamKick is not compatible with elements containing both a solenoid and AlignmentParams")
+    # With AlignmentParams the solenoid moves with the strong beam. The alignment transforms are those
+    # of a field free region: exact if the solenoids around the element are moved the same way
     Ksol = strengths(ele)[1][1]
     # Half of the solenoid strength for the strong beam, which moves with -s: x'' = 2h*y',
     # y'' = -2h*x' as functions of s, like Ksol for the tracked beam
@@ -54,25 +55,22 @@
   return push(kc, make_kernel_call(BeamTracking.beam_beam!, params))
 end
 
-# The covariances <x²>, <xy>, <y²> of the strong beam at s, each as the coefficients of 1, s, s^2
-@inline function strong_beam_sizes(bbp, ::Nothing)
-  (bbp.sigma_x_strong <= 0 || bbp.sigma_y_strong <= 0) &&
-    error("sigma_x_strong and sigma_y_strong of BeamBeamParams must be > 0 (or set covariance_strong)")
-  size_x = strong_beam_size(bbp.sigma_x_strong, bbp.beta_x_strong, bbp.alpha_x_strong)
-  size_y = strong_beam_size(bbp.sigma_y_strong, bbp.beta_y_strong, bbp.alpha_y_strong)
-  return size_x, nothing, size_y
-end
-
-@inline function strong_beam_sizes(bbp, cov)
-  (bbp.sigma_x_strong == 0 && bbp.sigma_y_strong == 0 && bbp.beta_x_strong == Inf &&
-   bbp.beta_y_strong == Inf && bbp.alpha_x_strong == 0 && bbp.alpha_y_strong == 0) ||
-    error("covariance_strong of BeamBeamParams replaces sigma_x_strong, sigma_y_strong, and the beta and alpha of the strong beam, which must not be set together with it")
+# The covariances <x²>, <xy>, <y²> of the strong beam at s, each as the coefficients of 1, s, s^2.
+# cov is in the coordinates of the strong beam, turned by pi about y: x and s, and so dy/ds, have
+# the opposite sign in those of the element, dx/ds and y the same
+@inline function strong_beam_sizes(cov)
   check_covariance(cov)
-  size_x = (cov[1,1], 2*cov[1,2], cov[2,2])
-  size_xy = (cov[1,3], cov[1,4] + cov[2,3], cov[2,4])
-  size_y = (cov[3,3], 2*cov[3,4], cov[4,4])
+  size_x = (cov[1,1], -2*cov[1,2], cov[2,2])
+  size_y = (cov[3,3], -2*cov[3,4], cov[4,4])
+  size_xy = is_coupled(cov) ? (-cov[1,3], cov[1,4] + cov[2,3], -cov[2,4]) : nothing
   return size_x, size_xy, size_y
 end
+
+# Without coupling the kernel is faster (much, for a round beam). Only decided for numbers: e.g. the
+# zeros of a TPS can have derivatives
+is_coupled(cov) = true
+is_coupled(cov::SMatrix{4,4,T}) where {T<:AbstractFloat} =
+  !(cov[1,3] == 0 && cov[1,4] == 0 && cov[2,3] == 0 && cov[2,4] == 0)
 
 check_covariance(cov) = nothing # (e.g. time dependent)
 function check_covariance(cov::SMatrix{4,4,T}) where {T<:AbstractFloat}
@@ -84,11 +82,4 @@ function check_covariance(cov::SMatrix{4,4,T}) where {T<:AbstractFloat}
   (cov[1,1] > 0 && cov[3,3] > 0 && abs(corr[1,3]) < 1 && isposdef(Symmetric(corr + tol*I))) ||
     error("covariance_strong of BeamBeamParams must be a covariance matrix (no negative eigenvalues), with nonzero sizes in x and y")
   return nothing
-end
-
-# Variance of the strong beam at s, sigma^2*(1 - 2*alpha*s/beta + (1 + alpha^2)*(s/beta)^2), as
-# the coefficients of 1, s, s^2
-@inline function strong_beam_size(sigma, beta, alpha)
-  sigma2 = sigma*sigma
-  return (sigma2, -2*alpha/beta*sigma2, (1 + alpha*alpha)/(beta*beta)*sigma2)
 end

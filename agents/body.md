@@ -355,7 +355,8 @@ Sections quoted by name are in the core, in another file of `agents/`, or in Sci
 - `BeamBeamKick` (`beambeamkick_bl.jl`, Dec 2026): thin (L = 0) map of the whole weak-strong
   interaction, one kernel call without callbacks; its order and steps are type parameters, for
   which `beam_beam_nodes` is computed at compile time. Only a solenoid (`Ksol`, `Bsol`; not
-  integrated) may be in the element: strengths with L = 0 are valid only because of that. A
-  solenoid with `AlignmentParams` is an error: the alignment transforms are those of a field free
-  region, so the canonical momenta would be wrong. Compare sizes as `sigma <= 0 && error`, not
-  `sigma > 0 || error` (comparisons of a `TimeDependentParam` are false).
+  integrated) may be in the element: strengths with L = 0 are valid only because of that.
+  `AlignmentParams` move the solenoid with the strong beam (maintainer, Dec 31 2026; an error
+  before): the transforms are those of a field free region, exact if the solenoids around the
+  element are moved the same way (tested), else an approximation (`agents/kernels.md`). Compare
+  sizes as `sigma <= 0 && error`, not `sigma > 0 || error` (comparisons of a `TimeDependentParam` are false).
