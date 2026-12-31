@@ -29,7 +29,8 @@ function faddeeva(x::AbstractTPS, y::AbstractTPS)
   return real(w), imag(w)
 end
 
-# (TS as an argument: the generator does not see the methods of a TPSA package)
+# (TS, the type of the constants, is an argument because a generator does not see methods defined
+# after it, e.g. those of a TPSA package)
 @generated function _faddeeva_rational(x, y, ::Val{TS}) where {TS}
   a, L = _weideman_coefficients(TS == Float64 ? 40 : 16)
   a = TS.(a)
