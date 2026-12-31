@@ -143,6 +143,10 @@ end
 # (U_y with r -> -r in the powers). Every r comes with a v, so the integrals are the moments
 # F_n(X + Y) = ∫_0^1 v^n*exp(-v*(X + Y)) dv
 function _gaussian_beam_round(x, y, sigma2, r)
+  # (not for TPSs and Duals: their r can be 0 with derivatives that are not)
+  if x isa SeriesTypes && r isa SeriesTypes && all(r == 0)
+    return _gaussian_beam_exactly_round(x, y, sigma2)
+  end
   T = float_type(typeof(x))
   @FastTPSA begin
     X = x*x/(2*sigma2)
@@ -164,6 +168,30 @@ function _gaussian_beam_round(x, y, sigma2, r)
     dens = dens_t*exp((d*r - t*r2)/(1 - r2))
     fyy = -2*dens/(sigma2*sqrt(1 - r2)) - fxx
   end
+  return fx, fy, fxx, fyy
+end
+
+# The same for r = 0, where only F_0 = (1 - exp(-t))/t and F_1 = (F_0 - exp(-t))/t are needed. For
+# t < 1, where these lose digits, F_1 from its series and F_0 = t*F_1 + exp(-t)
+function _gaussian_beam_exactly_round(x, y, sigma2)
+  T = float_type(typeof(x))
+  X = x*x/(2*sigma2)
+  t = X + y*y/(2*sigma2)
+  dens = exp(-t)
+  small = t < 1
+  t_down = vifelse(small, t, zero(t))
+  t_up = vifelse(small, one(t), t)
+  q = one(T)/(T == Float64 ? 19 : 11) + 0*t_down
+  for n in (T == Float64 ? 18 : 10):-1:2
+    q = (1 + t_down*q)*inv(T(n))
+  end
+  F1_down = dens*q
+  F0 = vifelse(small, t_down*F1_down + dens, (1 - dens)/t_up)
+  F1 = vifelse(small, F1_down, (F0 - dens)/t_up)
+  fx = -x*F0/sigma2
+  fy = -y*F0/sigma2
+  fxx = (2*X*F1 - F0)/sigma2
+  fyy = -2*dens/sigma2 - fxx
   return fx, fy, fxx, fyy
 end
 
@@ -314,7 +342,8 @@ function _exp_moments(t)
     q = 1/(one(T)*(T == Float64 ? 60 : 35)) + 0*t_down
   end
   for n in (T == Float64 ? 59 : 34):-1:10
-    q = @FastTPSA (1 + t_down*q)/n
+    # (a division here would be ~20% of the time of a kick)
+    q = @FastTPSA (1 + t_down*q)*inv(T(n))
   end
   F9 = dens*q
   F8 = @FastTPSA (t_down*F9 + dens)/9

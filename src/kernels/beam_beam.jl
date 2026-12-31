@@ -246,7 +246,7 @@ end
 # w, w2: integrals of λ(-2ζ) and of its square over the substep. x, y and Z do not change, so its
 # field is the same in all parts. The radiation fluctuations of the whole step (w3) are in the
 # center of its `middle` kick: after the kick, with which they do not commute, they would be of
-# first order only
+# first order only.
 @makekernel fasttpsa=true function beam_beam_kick!(i, coords::Coords, radiation_params, photon_params, tilde_m, a, Ksol, h, coeff, size_x, size_xy, size_y, zeta, w, w2, w3, middle)
   v = coords.v
   # The strong beam at the place where the particle meets this plane (hourglass effect)

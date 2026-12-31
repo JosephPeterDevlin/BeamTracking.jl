@@ -576,6 +576,27 @@ end
       @test d[3:4] ≈ u[3:4] atol=1e-11
     end
 
+    # Exactly round: the closed form (numbers and Vecs) against BigFloat, below and above its switch
+    # at t = 1, and the expansion, which Duals use: the derivatives of r = 0 count
+    for T in (Float64, Float32), t in (0.0, 1e-30, 1e-8, 1e-3, 0.3, 0.999, 1.001, 3.0, 20.0, 300.0), a in (0.0, 0.4, pi/2)
+      s2 = T(1.7)
+      x, y = T(sqrt(2*1.7*t)*cos(a)), T(sqrt(2*1.7*t)*sin(a))
+      X, Y, S = big(x), big(y), big(s2)
+      tb = (X^2 + Y^2)/2S
+      F0 = tb == 0 ? big(1.0) : -expm1(-tb)/tb
+      F1 = tb < 1e-20 ? big(0.5) : (F0 - exp(-tb))/tb
+      exact = [-X*F0/S, -Y*F0/S, (X^2/S*F1 - F0)/S, (Y^2/S*F1 - F0)/S]
+      d = BeamTracking.gaussian_beam_derivatives(x, y, s2, s2)
+      @test eltype(d) == T
+      @test collect(d) ≈ exact atol=8*eps(T)
+      dv = BeamTracking.gaussian_beam_derivatives(SIMD.Vec(x, -x), SIMD.Vec(y, y), SIMD.Vec(s2, s2), SIMD.Vec(s2, s2))
+      @test [dv[k][1] for k in 1:4] ≈ exact atol=8*eps(T)
+    end
+    for (x, y) in ((0.3, -0.7), (0.0, 0.0), (2.0, 1.0))
+      g = ForwardDiff.derivative(d -> collect(BeamTracking.gaussian_beam_derivatives(x, y, 1 + d, 1 - d)), 0.0)
+      @test g ≈ (U(x, y, 1 + 1e-4, 1 - 1e-4) - U(x, y, 1 - 1e-4, 1 + 1e-4))/2e-4 atol=1e-7
+    end
+
     # Coupled: against the same in the principal axes, below and above the switch (r is the same
     # rotated), and U_s against the change of U_x, U_y: ∂U_s/∂x = ∂U_x/∂s
     uncoupled(X, C) = begin

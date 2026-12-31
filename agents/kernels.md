@@ -598,6 +598,11 @@ Forms (file: function; why; how a change shows):
     r = 5e-4; Float32 6e-4 at 1e-3), so below |r| = 1e-3 (Float32: 0.03) an expansion through r⁴ is
     used (3e-15). 24-point Gauss-Legendre quadrature is as accurate to 10 sigma, but 3e-9 off at 15
     and slower with SIMD (`Vec{8}`: 85 vs 53 ns per particle).
+  - Exactly round (r == 0 in all lanes: equal sizes, β and α, `size_xy` nothing): the closed form
+    (`_gaussian_beam_exactly_round`), not for TPSs and Duals, whose r can be 0 with derivatives. The
+    recursion of `_exp_moments` multiplies by `inv(T(n))` instead of dividing by n. Per
+    kick (M2, Float64, 20,000 particles): round 54 -> 18 ns, sizes 0.01% apart 54 -> 46, elliptical
+    45 (unchanged, bitwise). Xsuite (xfields 0.28.2) on the same machine: 46 round, 155 elliptical.
   - Write `@inbounds @FastTPSA begin`, not `@FastTPSA @inbounds begin`: with GTPSA 1's macro only
     the last value of the block then became a TPS, the variables in it stayed temporaries and got
     overwritten (it crashed with a round beam; not checked with TPSAInterface's).
