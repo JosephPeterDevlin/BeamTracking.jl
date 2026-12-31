@@ -610,8 +610,11 @@ Forms (file: function; why; how a change shows):
     48: 8) or 16 (Float32: 6 eps), in real arithmetic. Against Yi-Kai Kan's version (`Complex`,
     48 terms, lanes one by one; M4, ns per particle): Float64 74 vs 82, `Vec{8}` 16 vs 81, Float32
     22 vs 74, `Vec{16}` 3.6 vs 74; that one is also NaN for y > ~26 (0*exp(-z²)). TPS: GTPSA's `wf`
-    (called as `SpecialFunctions.erfcx(-iz)`, bitwise the same, so without depending on GTPSA) is 26-46x faster than the rational function (order 3: 0.9 vs 28 µs) but loses digits with |z|
-    and is wrong from |z| = 8 at order 3, so it is used for |z| < 4 only.
+    (called as `SpecialFunctions.erfcx(-iz)`, bitwise the same, so without depending on GTPSA) is 26-46x faster than the rational function (order 3: 0.9 vs 28 µs) and more accurate
+    with GTPSA 2.0 (coefficients against BigFloat, |z| 0.5 to 100: order 3 6e-16 vs 3e-14, order 6
+    1e-15 vs 1e-11), so it is used for every |z|. GTPSA 1's lost digits with |z| and were wrong from
+    |z| = 8 at order 3 (used for |z| < 4 only until Dec 2026); only GTPSA 2 is to be supported
+    (maintainer).
   - `solenoid_spin!` is shared with `exact_solenoid!`, the scheme weights with the integrators.
 
 

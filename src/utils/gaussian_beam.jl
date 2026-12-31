@@ -22,15 +22,11 @@ The Faddeeva function `w(z) = exp(-z^2)*erfc(-iz)` of `z = x + iy` in the upper 
 """
 @inline faddeeva(x, y) = _faddeeva_rational(x, y, Val{float_type(typeof(x))}())
 
-# For TPSs erfcx(-iz) = w(z) of the TPSA package is faster: GTPSA's ~30x, but its coefficients lose
-# digits with |z| (order 3: 2e-11 at |z| = 4, 5e-10 at 6) and are wrong for |z| >= 8 (orders >= 3)
+# For TPSs erfcx(-iz) = w(z) of the TPSA package is faster and more accurate (GTPSA's coefficients:
+# 1e-15 through order 6, the rational function's 1e-11)
 function faddeeva(x::AbstractTPS, y::AbstractTPS)
-  if scalar(x)^2 + scalar(y)^2 < 16
-    w = SpecialFunctions.erfcx(y - im*x)
-    return real(w), imag(w)
-  else
-    return _faddeeva_rational(x, y, Val{float_type(typeof(x))}())
-  end
+  w = SpecialFunctions.erfcx(y - im*x)
+  return real(w), imag(w)
 end
 
 # (TS as an argument: the generator does not see the methods of a TPSA package)

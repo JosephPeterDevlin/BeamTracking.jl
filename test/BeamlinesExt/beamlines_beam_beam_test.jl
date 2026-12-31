@@ -618,8 +618,8 @@ end
       r == 0.99 || @test dU_ds ≈ (uncoupled(X, C + h*dC) - uncoupled(X, C - h*dC))/2h atol=1e-7
     end
 
-    # Faddeeva function: values on the axes, no overflow far away, and Taylor coefficients on both
-    # sides of the switch between GTPSA's erfcx and the rational function: w' = -2z*w + 2i/√π,
+    # Faddeeva function: values on the axes, no overflow far away, and derivatives of TPSs
+    # (erfcx of GTPSA) and Duals (the rational function): w' = -2z*w + 2i/√π,
     # w^(n+2) = -2z*w^(n+1) - 2(n+1)*w^(n)
     for T in (Float64, Float32)
       @test all(isapprox.(BeamTracking.faddeeva(T(0), T(1)), (0.427583576155807, 0), atol=4*eps(T)))
@@ -637,6 +637,8 @@ end
       for n in 0:3
         @test complex(re[[n,0]], im_[[n,0]])*factorial(n) ≈ w[n+1] atol=1e-15*(2r + 2)^(n + 1)
       end
+      dw = ForwardDiff.derivative(d -> collect(BeamTracking.faddeeva(real(z) + d, imag(z))), 0.0)
+      @test complex(dw...) ≈ w[2] atol=1e-15*(2r + 2)^2
     end
   end
 end
